@@ -81,6 +81,38 @@ test('保存的开关和跨标签页设置变更即时生效，关闭后恢复�
   } finally { dom.window.close(); }
 });
 
+test('总开关关闭后所有功能按关闭生效、未读数字恢复，再打开回到原设置', () => {
+  const { dom, w, change } = setupSettings({ autoSwitchSpecialFollowTab: true });
+  const root = w.document.documentElement;
+  const badge = w.document.querySelector('#unread');
+  const events = [];
+  w.addEventListener('xpandmax:power', () => events.push(root.getAttribute('data-xfc-enabled')));
+  const features = ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-hide-notification-count', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'];
+  try {
+    assert.equal(root.getAttribute('data-xfc-enabled'), 'true');
+    assert.equal(w.document.title, 'X');
+    change(false, 'local', 'extensionEnabled');
+    assert.equal(root.getAttribute('data-xfc-enabled'), 'false');
+    assert.deepEqual(features.map(name => root.getAttribute(name)), features.map(() => 'false'));
+    assert.notEqual(w.getComputedStyle(badge).display, 'none');
+    assert.equal(w.document.title, '(2) X');
+    change(true, 'local', 'extensionEnabled');
+    assert.deepEqual(features.map(name => root.getAttribute(name)), features.map(() => 'true'));
+    assert.equal(w.getComputedStyle(badge).display, 'none');
+    assert.equal(w.document.title, 'X');
+    assert.deepEqual(events, ['false', 'true']);
+  } finally { dom.window.close(); }
+});
+
+test('保存为停用时，页面加载后直接按停用处理', () => {
+  const { dom, w } = setupSettings({ extensionEnabled: false });
+  try {
+    assert.equal(w.document.documentElement.getAttribute('data-xfc-enabled'), 'false');
+    assert.equal(w.document.documentElement.getAttribute('data-xfc-show-author-profile'), 'false');
+    assert.equal(w.document.title, '(2) X');
+  } finally { dom.window.close(); }
+});
+
 test('较晚返回的初始设置不覆盖最新开关操作', () => {
   const { dom, w, change, finishLoad } = setupSettings({ hideNotificationCount: false }, true);
   try {
@@ -127,6 +159,49 @@ test('插件设置只保存布尔开关，保存失败时恢复原状态', () =>
     fail = false; toggle.checked = true;
     toggle.dispatchEvent(new w.Event('change'));
     assert.equal(w.document.querySelector('#status').textContent, '');
+  } finally { dom.window.close(); }
+});
+
+test('弹窗总开关关闭后两组设置变灰不可点，保存失败时回到原状态', () => {
+  const dom = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), { runScripts: 'outside-only' });
+  const w = dom.window;
+  const writes = [];
+  let fail = false;
+  w.chrome = { runtime: {}, storage: { local: {
+    get(defaults, callback) { callback({ ...defaults }); },
+    set(value, callback) {
+      writes.push(value);
+      if (fail) w.chrome.runtime.lastError = { message: 'write failed' };
+      callback();
+      delete w.chrome.runtime.lastError;
+    }
+  } } };
+  try {
+    w.eval(popupScript);
+    const power = w.document.querySelector('#extension-enabled');
+    const groups = [...w.document.querySelectorAll('#home .group')];
+    const paused = w.document.querySelector('#paused');
+    assert.equal(power.checked, true);
+    assert.equal(power.disabled, false);
+    assert.equal(paused.hidden, true);
+    assert.equal(groups.some(group => group.hasAttribute('inert')), false);
+    power.checked = false;
+    power.dispatchEvent(new w.Event('change'));
+    assert.equal(JSON.stringify(writes[0]), '{"extensionEnabled":false}');
+    assert.equal(w.document.body.classList.contains('is-off'), true);
+    assert.equal(paused.hidden, false);
+    assert.equal(groups.every(group => group.hasAttribute('inert')), true);
+    assert.equal(w.document.querySelector('.mission a').closest('[inert]'), null);
+    fail = true; power.checked = true;
+    power.dispatchEvent(new w.Event('change'));
+    assert.equal(power.checked, false);
+    assert.equal(w.document.body.classList.contains('is-off'), true);
+    assert.match(w.document.querySelector('#status').textContent, /没保存成功/);
+    fail = false; power.checked = true;
+    power.dispatchEvent(new w.Event('change'));
+    assert.equal(w.document.body.classList.contains('is-off'), false);
+    assert.equal(paused.hidden, true);
+    assert.equal(groups.some(group => group.hasAttribute('inert')), false);
   } finally { dom.window.close(); }
 });
 

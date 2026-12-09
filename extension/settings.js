@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const defaults = {
+    extensionEnabled: true,
     showAuthorProfile: true,
     showAuthorBio: true,
     hideNotificationCount: true,
@@ -20,10 +21,13 @@
   const changedSinceLoad = new Set();
   const UNREAD_TITLE = /^\(\d+\+?\)\s+/;
   let savedUnreadTitle = null;
+  let powered = defaults.extensionEnabled;
+  // 总开关关闭时，各功能按“已关闭”生效，页面上的标记由各脚本自行清理。
+  const active = key => settings.extensionEnabled && settings[key];
 
   const syncTitle = () => {
     if (!document.title) return;
-    if (settings.hideNotificationCount) {
+    if (active('hideNotificationCount')) {
       if (UNREAD_TITLE.test(document.title)) {
         savedUnreadTitle = document.title;
         document.title = document.title.replace(UNREAD_TITLE, '');
@@ -38,10 +42,15 @@
   };
 
   const apply = () => {
+    document.documentElement?.setAttribute('data-xfc-enabled', String(settings.extensionEnabled));
     for (const [key, attribute] of Object.entries(attributes)) {
-      document.documentElement?.setAttribute(attribute, String(settings[key]));
+      document.documentElement?.setAttribute(attribute, String(active(key)));
     }
     syncTitle();
+    if (powered !== settings.extensionEnabled) {
+      powered = settings.extensionEnabled;
+      window.dispatchEvent(new Event('xpandmax:power'));
+    }
   };
 
   const observeTitle = () => {

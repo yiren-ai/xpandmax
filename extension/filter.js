@@ -14,6 +14,7 @@
   let allowlist = new Set();
   let scheduled = false;
   const changedSinceLoad = new Set();
+  const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
   function configure(key, value) {
     if (key === 'contentFilterEnabled') enabled = value === true;
@@ -85,7 +86,7 @@
   function render() {
     scheduled = false;
     const live = new Set();
-    if (enabled && compiled.length) {
+    if (enabled && powered() && compiled.length) {
       const own = ownHandle();
       const { exempt } = pageContext();
       for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
@@ -129,9 +130,10 @@
   });
 
   new MutationObserver(() => {
-    if (enabled || document.querySelector(`[${FILTERED}]`)) schedule();
+    if ((enabled && powered()) || document.querySelector(`[${FILTERED}]`)) schedule();
   }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
   window.addEventListener('popstate', schedule);
+  window.addEventListener('xpandmax:power', schedule);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);
   schedule();
 })();

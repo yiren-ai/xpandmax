@@ -218,6 +218,19 @@ try {
     check('popup-fits-one-screen', 'Grouped popup fits within the 600px Chrome popup limit without scrolling');
     await popup.waitForTimeout(250);
     await popup.locator('body').screenshot({ path: path.join(output, 'popup.png') });
+    const injected = '[data-xfc-velocity], [data-xfc-signal], [data-xfc-inline-profile], [data-xfc-not-interested], [data-xfc-block], [data-xfc-special-follow]';
+    await popup.locator('#extension-enabled').uncheck();
+    await page.waitForFunction(selector => !document.querySelector(selector) && document.title.startsWith('(5)')
+      && document.documentElement.getAttribute('data-xfc-enabled') === 'false', injected);
+    assert.equal(await popup.locator('#paused').isVisible(), true);
+    assert.equal(await popup.locator('#home .group[inert]').count(), 2);
+    await popup.waitForTimeout(250);
+    await popup.locator('body').screenshot({ path: path.join(output, 'popup-off.png') });
+    await popup.locator('#extension-enabled').check();
+    await page.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity]').length === 3
+      && document.querySelectorAll('[data-xfc-inline-profile]').length === 3 && !document.title.startsWith('(5)'));
+    assert.equal(await popup.locator('#paused').isHidden(), true);
+    check('master-switch', 'Master switch off removes every injected control and restores unread counts; turning it back on restores features');
     const second = await context.newPage(); await second.goto(url);
     await second.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity][data-tier="viral"]').length === 3);
     check('second-tab-storage', 'A new X tab reads saved settings');

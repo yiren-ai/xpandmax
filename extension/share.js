@@ -22,6 +22,7 @@
   const COPY_LINK = /复制链接|複製連結|copy link|リンクをコピー/i;
   const texts = new Map();
   let active = null;
+  const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
   let toastTimer = null;
 
   const validHandle = value => typeof value === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(value);
@@ -286,6 +287,7 @@
     }
     const trigger = shareTrigger(event.target);
     if (!trigger) return;
+    if (!powered()) { active = null; return; }
     const id = tweetIdFor(trigger.group, trigger.article);
     active = id ? { ...trigger, id, at: Date.now() } : null;
     if (active) requestAnimationFrame(scanMenus);

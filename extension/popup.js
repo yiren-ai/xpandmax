@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const controls = [
+    { key: 'extensionEnabled', id: 'extension-enabled', defaultValue: true },
     { key: 'showAuthorProfile', id: 'show-author-profile', defaultValue: true },
     { key: 'showAuthorBio', id: 'show-author-bio', defaultValue: true },
     { key: 'hideNotificationCount', id: 'hide-notification-count', defaultValue: true },
@@ -16,6 +17,8 @@
   const backBtn = $('back');
   const title = $('title');
   const offTag = $('off-tag');
+  const power = $('extension-enabled');
+  const paused = $('paused');
   const rising = $('velocity-rising');
   const viral = $('velocity-viral');
   const keywordCount = $('filter-keyword-count');
@@ -35,6 +38,13 @@
   function say(text) {
     status.textContent = text;
     status.title = text;
+  }
+
+  function syncPower() {
+    const on = power.checked;
+    document.body.classList.toggle('is-off', !on);
+    paused.hidden = on;
+    for (const node of home.querySelectorAll('.section-title, .group')) node.toggleAttribute('inert', !on);
   }
 
   function openPage(entry) {
@@ -214,9 +224,11 @@
       let saved = typeof settings[key] === 'boolean' ? settings[key] : defaults[key];
       toggle.checked = saved;
       toggle.disabled = false;
+      if (toggle === power) syncPower();
       toggle.addEventListener('change', () => {
         const next = toggle.checked;
         toggle.disabled = true;
+        if (toggle === power) syncPower();
         chrome.storage.local.set({ [key]: next }, () => {
           if (chrome.runtime.lastError) {
             toggle.checked = saved;
@@ -226,6 +238,7 @@
             say('');
           }
           toggle.disabled = false;
+          if (toggle === power) syncPower();
         });
       });
     }

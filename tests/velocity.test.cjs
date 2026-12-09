@@ -31,6 +31,25 @@ function setup(html = author('1'), saved = {}, late = false) {
 const record = (id, overrides = {}) => ({ id, valid: true, observedAt: Date.now(), createdAt: Date.now() - 3600000, views: 10000, likes: 100, reposts: 10, replies: 5, bookmarks: 3, ...overrides });
 function send(w, tweets, origin = w.location.origin) { w.dispatchEvent(new w.MessageEvent('message', { data: { channel: 'x-follower-count-v1', type: 'tweets', tweets }, origin, source: w })); }
 
+test('master switch off removes velocity badges and turning it on restores them', async () => {
+  const t = setup();
+  try {
+    t.w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
+    send(t.w, [record('1')]);
+    await tick();
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 1);
+    t.change({ extensionEnabled: false });
+    await tick();
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity], [data-xfc-velocity-group], [data-xfc-velocity-row]').length, 0);
+    send(t.w, [record('1')]);
+    await tick();
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 0);
+    t.change({ extensionEnabled: true });
+    await tick();
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 1);
+  } finally { t.dom.window.close(); }
+});
+
 test('velocity stays stable between snapshots and updates when fresh data arrives', async () => {
   const t = setup();
   try {

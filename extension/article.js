@@ -18,6 +18,7 @@
   const near = new WeakSet();
   const watched = new WeakSet();
   let scheduled = false;
+  const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(items => {
     for (const item of items) {
@@ -114,6 +115,12 @@
 
   function render() {
     scheduled = false;
+    if (!powered()) {
+      enabled.clear();
+      for (const bar of document.querySelectorAll(`[${BAR}]`)) bar.remove();
+      for (const unit of document.querySelectorAll(`[${MARK}]`)) setMark(unit, false);
+      return;
+    }
     const api = window.xpandmaxTranslations;
     for (const view of document.querySelectorAll(VIEW)) {
       const title = view.querySelector(TITLE);
@@ -174,6 +181,7 @@
     schedule();
   }, true);
   window.addEventListener('xpandmax:translation', schedule);
+  window.addEventListener('xpandmax:power', schedule);
   new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
   schedule();
 })();

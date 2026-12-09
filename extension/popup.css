@@ -97,6 +97,29 @@ body.in-detail .tagline { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+input[type="checkbox"].master {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 24px;
+}
+input[type="checkbox"].master::before { width: 20px; height: 20px; }
+input[type="checkbox"].master:checked::before { transform: translateX(16px); }
+body.in-detail .master { display: none; }
+.paused {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: light-dark(#e8ebee, rgba(255, 255, 255, .06));
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+body.is-off #home .section-title,
+body.is-off #home .group {
+  opacity: .45;
+  filter: grayscale(1);
+  transition: opacity .18s ease;
+}
 
 .section-title {
   margin: 12px 4px 6px;

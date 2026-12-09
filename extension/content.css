@@ -1229,3 +1229,4 @@ article[data-xfc-special-follow-post="true"][data-xfc-special-follow-view="feed"
 [data-xfc-copy-toast][hidden] { display: none !important; }
 article[data-xfc-filtered],
 [data-testid="cellInnerDiv"]:has(article[data-xfc-filtered]) { display: none !important; }
+[data-xfc-enabled="false"] :is([data-xfc-velocity-group], [data-xfc-article-bar], [data-xfc-copy-markdown], [data-xfc-copy-toast], [data-xfc-special-toast]) { display: none !important; }

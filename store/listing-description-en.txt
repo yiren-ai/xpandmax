@@ -27,7 +27,7 @@ PRIVACY
 No sign-up and no API key. XPand only uses data X already sends to your page and processes it in the current tab. No extra account lookups, no analytics, nothing sent to the developer. Only if you turn on online translation are bios, and the article paragraphs you choose to translate, sent to the provider you picked.
 
 GETTING STARTED
-Install, refresh X and browse as usual. Every feature has its own switch in the XPand popup, grouped into More context and Less noise; rows with an arrow open more settings. The popup opens in Chinese; click “English” at the bottom to switch. Labels on X follow X’s own display language.
+Install, refresh X and browse as usual. Every feature has its own switch in the XPand popup, grouped into More context and Less noise; rows with an arrow open more settings. The switch at the top right turns everything off at once and leaves X as it was. The popup opens in Chinese; click “English” at the bottom to switch. Labels on X follow X’s own display language.
 
 Formerly “XpandMax”.
 
@@ -43,5 +43,5 @@ Sign in to x.com with your own X account, install the extension and refresh. No 
 4. Follow, unfollow, block: authors you don’t follow have a follow button next to Like; unfollowing takes two clicks; block opens X’s native confirmation. All run only after a click.
 5. Not interested: on For You, posts from accounts you don’t follow (not ads) show an × at the top right; clicking it triggers X’s native “Not interested”. It is not shown on Following or on post detail pages.
 6. Copy as Markdown: open any post’s share menu; “Copy as Markdown” sits under “Copy link”. Clicking it copies the author, time, text and post link.
-7. Popup: click the XPand toolbar icon. It has two groups: More context (Author info, Post velocity, Special Follow) and Less noise (One-click Not interested, Hide unread counts, Hide spam posts). Each switch takes effect on X immediately and persists after reload. Rows with an arrow open details: Show bio and Bio translation under Author info, thresholds under Post velocity, list choice and “Open Home on Special Follow” under Special Follow.
+7. Popup: click the XPand toolbar icon. The switch at the top right is a master switch: turning it off removes everything XPand adds to X and brings unread counts back, and the settings below are greyed out; turning it on restores them. It has two groups: More context (Author info, Post velocity, Special Follow) and Less noise (One-click Not interested, Hide unread counts, Hide spam posts). Each switch takes effect on X immediately and persists after reload. Rows with an arrow open details: Show bio and Bio translation under Author info, thresholds under Post velocity, list choice and “Open Home on Special Follow” under Special Follow.
 8. Hide spam posts: off by default. Turn it on, open the row, then “Keywords & allowlist”. Add a common word and save; matching posts disappear. Add that account to the allowlist and save; its posts come back.

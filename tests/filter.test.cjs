@@ -91,6 +91,24 @@ test('默认关闭；开启后命中正文的帖子连同所在格子直接隐�
   } finally { dom.window.close(); }
 });
 
+test('总开关关闭后已屏蔽的帖子重新显示，打开后恢复屏蔽', async () => {
+  const { dom, w, store, main } = setup(cell(tweet('spam1', '1', '同城约炮私我')) + cell(tweet('normal', '2', '今天写了个插件')));
+  const shown = node => w.getComputedStyle(node).display !== 'none';
+  try {
+    w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
+    await tick();
+    const [a, b] = main.querySelectorAll('article');
+    assert.deepEqual([a, b].map(blocked), [true, false]);
+    store.chrome.storage.local.set({ extensionEnabled: false }); await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-filtered]').length, 0);
+    assert.deepEqual([...main.querySelectorAll('[data-testid="cellInnerDiv"]')].map(shown), [true, true]);
+    main.append(w.document.createElement('div')); await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-filtered]').length, 0);
+    store.chrome.storage.local.set({ extensionEnabled: true }); await tick();
+    assert.deepEqual([a, b].map(blocked), [true, false]);
+  } finally { dom.window.close(); }
+});
+
 test('简介命中也隐藏；引用帖正文不算命中', async () => {
   const quote = '<div role="link"><div data-testid="User-Name"><div>q</div></div><div data-testid="tweetText">引用里写了博彩</div></div>';
   const { dom, w, main } = setup(tweet('bioSpam', '1', '早上好') + tweet('quoter', '2', '看看这个', quote));

@@ -4,6 +4,8 @@
   const EN = {
     '返回': 'Back',
     '未开启': 'Off',
+    '总开关': 'Turn XPand on or off',
+    '已停用，X 页面恢复原样': 'XPand is off. X is back to normal.',
     '在 X 上连接更大的世界': 'Connect with a bigger world on X',
     '看清信息流背后的人，少被噪音打扰。': 'Know the people behind your feed. Skip the noise.',
     '信息增强': 'More context',

@@ -18,6 +18,7 @@
   const RESERVED_HANDLES = new Set(['home', 'explore', 'notifications', 'messages', 'i', 'search', 'settings', 'compose', 'tos', 'privacy']);
   const defaults = { showTweetVelocity: true, velocityRisingThreshold: 1000, velocityViralThreshold: 10000 };
   let settings = { ...defaults };
+  const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
   const changed = new Set();
   const tweets = new Map();
   const followersByHandle = new Map();
@@ -212,7 +213,7 @@
     const usedGroups = new Set();
     const usedRows = new Set();
     const theme = pageTheme();
-    if (settings.showTweetVelocity) for (const author of document.querySelectorAll(AUTHOR)) {
+    if (settings.showTweetVelocity && powered()) for (const author of document.querySelectorAll(AUTHOR)) {
       const id = tweetId(author);
       const record = tweets.get(id);
       if (!record || !record.valid) continue;
@@ -346,6 +347,7 @@
   });
   new MutationObserver(schedule).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
   window.addEventListener('popstate', schedule);
+  window.addEventListener('xpandmax:power', schedule);
   setInterval(schedule, 30000);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);
   schedule();

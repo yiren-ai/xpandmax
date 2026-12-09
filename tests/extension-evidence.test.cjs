@@ -18,6 +18,8 @@ test('release evidence rejects changed code, stale or incomplete page validation
       samples: { timeline: 2, quotes: 1, detail: 1 } };
     await fs.writeFile(file, JSON.stringify(report));
     assert.equal((await validateChromeEvidence(file, extension, now)).status, 'passed');
+    await fs.writeFile(file, JSON.stringify({ ...report, candidateDelivery: 'unpacked-extension' }));
+    assert.equal((await validateChromeEvidence(file, extension, now)).candidateDelivery, 'unpacked-extension');
     await assert.rejects(validateChromeEvidence(file, extension, now + 3600001), /expired/);
     await fs.writeFile(file, JSON.stringify({ ...report, samples: { timeline: 2, quotes: 0, detail: 1 } }));
     await assert.rejects(validateChromeEvidence(file, extension, now), /positive/);

@@ -6,8 +6,9 @@ h1 { font-size: 28px; margin: 0 0 12px; }
 p, small { color: light-dark(#536471, #a0adb7); }
 fieldset { border: 0; padding: 0; margin: 28px 0 0; min-width: 0; }
 label { display: block; font-weight: 600; margin: 22px 0 8px; }
-input, select, button { box-sizing: border-box; font: inherit; border-radius: 8px; }
-input, select { width: 100%; padding: 10px 12px; border: 1px solid light-dark(#b9c6ce, #536471); background: light-dark(#fff, #202327); color: inherit; }
+input, select, textarea, button { box-sizing: border-box; font: inherit; border-radius: 8px; }
+input, select, textarea { width: 100%; padding: 10px 12px; border: 1px solid light-dark(#b9c6ce, #536471); background: light-dark(#fff, #202327); color: inherit; }
+textarea { resize: vertical; line-height: 1.5; }
 small { display: block; font-size: 12px; margin-top: 6px; }
 .notice { padding: 14px; border: 1px solid light-dark(#cfd9de, #536471); border-radius: 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }

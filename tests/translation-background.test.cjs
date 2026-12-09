@@ -28,7 +28,7 @@ function setup({ saved = config, allowed = true, fetcher, schedule = setTimeout,
         });
       }
     }, onChanged: { addListener: fn => { storageListeners.push(fn); } } },
-    permissions: { contains: async () => allowed }
+    permissions: { contains: async ({ origins }) => typeof allowed === 'function' ? allowed(origins) : allowed }
   };
   vm.runInNewContext(fs.readFileSync('extension/translation-background.js', 'utf8'), {
     chrome, URL, AbortController, TextDecoder, crypto: require('node:crypto').webcrypto, setTimeout: schedule, clearTimeout,
@@ -204,7 +204,8 @@ test('Google uses a fixed no-key endpoint, joins segments, and requires permissi
   const { send, requests } = setup({ saved: google, fetcher: () => new Response(JSON.stringify({ sentences: [{ trans: '开发' }, { trans: '工具' }] })) });
   assert.equal((await send({ type: 'translate-bio', text: 'Build & share ⟦XP0⟧' })).text, '开发工具');
   const url = new URL(requests[0][0]);
-  assert.equal(url.origin, 'https://translate.googleapis.com');
+  assert.equal(url.origin, 'https://translate.google.com');
+  assert.equal(url.pathname, '/translate_a/single');
   assert.equal(url.searchParams.get('q'), 'Build & share ⟦XP0⟧');
   assert.equal(url.searchParams.get('tl'), 'zh-CN');
   assert.equal(requests[0][1].method, 'GET');
@@ -212,9 +213,36 @@ test('Google uses a fixed no-key endpoint, joins segments, and requires permissi
   assert.equal((await send({ type: 'translation-status' })).provider, 'google');
   assert.equal((await send({ type: 'translation-save', config: google }, popup)).saved, true);
   assert.deepEqual(JSON.parse(JSON.stringify(await send({ type: 'translation-config' }, popup))), { provider: 'google' });
-  const denied = setup({ saved: google, allowed: false });
-  assert.ok((await denied.send({ type: 'translate-bio', text: 'Build' })).error);
+});
+
+test('saved Google translation keeps working with the old grant and prefers the new grant after authorization', async () => {
+  const google = { provider: 'google' };
+  const grantedOrigins = new Set(['https://translate.googleapis.com/*']);
+  const migrated = setup({ saved: google, allowed: origins => origins.every(origin => grantedOrigins.has(origin)),
+    fetcher: () => new Response(JSON.stringify({ sentences: [{ trans: '开发' }] })) });
+  assert.equal((await migrated.send({ type: 'translate-bio', text: 'Build' })).text, '开发');
+  assert.equal(new URL(migrated.requests[0][0]).origin, 'https://translate.googleapis.com');
+  assert.equal(migrated.requests[0][1].credentials, 'omit');
+  assert.equal((await migrated.send({ type: 'translation-test' }, popup)).text, '开发');
+  assert.match((await migrated.send({ type: 'translation-save', config: google }, popup)).error, /尚未允许/);
+  grantedOrigins.add('https://translate.google.com/*');
+  assert.equal((await migrated.send({ type: 'translation-save', config: google }, popup)).saved, true);
+  assert.equal((await migrated.send({ type: 'translate-bio', text: 'Build' })).text, '开发');
+  assert.equal(new URL(migrated.requests.at(-1)[0]).origin, 'https://translate.google.com');
+});
+
+test('Google translation with no host grant sends nothing, and an unavailable legacy host directs users to reauthorize', async () => {
+  const saved = { provider: 'google' };
+  const denied = setup({ saved, allowed: false });
+  assert.match((await denied.send({ type: 'translate-bio', text: 'Build' })).error, /尚未允许/);
   assert.equal(denied.requests.length, 0);
+
+  const legacy = setup({ saved,
+    allowed: origins => origins[0] === 'https://translate.googleapis.com/*',
+    fetcher: () => { throw new TypeError('connection failed'); }
+  });
+  assert.match((await legacy.send({ type: 'translate-bio', text: 'Build' })).error, /重新保存并授权 translate\.google\.com/);
+  assert.equal(legacy.requests.length, 1);
 });
 
 test('Google rejects missing or malformed translation segments', async () => {

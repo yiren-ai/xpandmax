@@ -267,14 +267,21 @@ test('XHR 网络错误结束后不遗留监听器，复用请求只发送一次�
   } finally { dom.window.close(); }
 });
 
-test('不展示任何关注关系，包括列表、原帖、引用和悬浮资料', async () => {
-  const { dom, w, main } = setup(cell('Alice') + `<article>${author('Bob')}</article>`);
+test('按需前置关注了你与互关标签，未关注你的账号不显示关系标签', async () => {
+  const { dom, w, main } = setup(cell('Alice') + `<article>${author('Bob')}</article><article>${author('Carol')}</article>`);
   try {
-    send(w, [{ handle: 'Alice', count: 10, following: true, followedBy: true }, { handle: 'Bob', count: 20, followedBy: true, bio: '中文简介' }]);
+    send(w, [
+      { handle: 'Alice', count: 10, following: true, followedBy: true },
+      { handle: 'Bob', count: 20, followedBy: true, bio: '中文简介' },
+      { handle: 'Carol', count: 30, following: false, followedBy: false, bio: '普通作者' }
+    ]);
     await tick();
-    assert.equal(w.document.querySelector('[data-xfc-relationship]'), null);
+    assert.equal(main.querySelector('[data-xfc-list-meta]').textContent, '互关');
+    const profiles = main.querySelectorAll('[data-xfc-inline-profile]');
+    assert.equal(profiles[0].querySelector('[data-xfc-relation]').textContent, '关注了你');
+    assert.equal(profiles[1].querySelector('[data-xfc-relation]'), null);
     main.querySelector('[data-xfc-badge]').focus();
-    assert.doesNotMatch(w.document.body.textContent, /互关|关注你|已关注|未关注/);
+    assert.match(w.document.querySelector('[data-xfc-preview]').textContent, /@alice · 互关/);
   } finally { dom.window.close(); }
 });
 
@@ -455,7 +462,7 @@ test('简介保留完整换行，并从新旧接口的已返回链接字段生�
       assert.equal(line.textContent, 'Designer\nBuilds useful things: example.com/about\nhttps://t.co/unsafe https://t.co/invalid');
       assert.equal(line.querySelector('a'), null);
     }
-    assert.equal(main.querySelectorAll('[data-xfc-layout="compact"]').length, 2);
+    assert.equal(main.querySelectorAll('[data-xfc-layout="card"]').length, 2);
     assert.equal(calls, 1);
   } finally { dom.window.close(); }
 });
@@ -564,19 +571,135 @@ test('默认显示粉丝数和简介片段，只展开当前作者，切换、�
   } finally { dom.window.close(); }
 });
 
-test('桥接脚本仅提取关注按钮需要的状态，不提取关注你状态', async () => {
-  const { dom, w } = setup('', true);
+test('桥接脚本提取完整作者隐藏字段并过滤非法链接，前端前置两行微卡片与展开深度档案', async () => {
+  const { dom, w, main } = setup(
+    `<article>${author('Alice')}<div role="link">${author('Bob')}</div></article>`,
+    true
+  );
   const messages = [];
-  w.postMessage = data => messages.push(data);
-  w.fetch = async () => ({ ok: true, url: 'https://x.com/i/api/graphql/test/Users', clone: () => ({ json: async () => ({
-    core: { screen_name: 'Alice' }, relationship_counts: { followers: 32 }, relationship_perspectives: { following: true, followed_by: true }, profile_bio: { description: '简介' }
-  }) }) });
+  const originalPost = w.postMessage.bind(w);
+  w.postMessage = data => { messages.push(data); originalPost(data); };
+  const freshDate = new Date(Date.now() - 45 * 86400000).toUTCString();
+  const payload = {
+    users: [
+      {
+        core: { screen_name: 'Alice', created_at: 'Tue Apr 03 06:03:55 +0000 2007' },
+        relationship_counts: { followers: 1105230, following: 240 },
+        tweet_counts: { tweets: 14767 },
+        relationship_perspectives: { following: true, followed_by: true },
+        location: { location: 'San Francisco' },
+        profile_bio: {
+          description: 'Builder at OpenAI',
+          entities: { url: { urls: [{ expanded_url: 'https://www.openai.com/research/' }] } }
+        },
+        affiliates_highlighted_label: { label: { description: 'OpenAI' } },
+        professional: { category: [{ name: '企业家' }] },
+        pinned_items: { tweet_ids_str: ['1969488604771594628'] },
+        parody_commentary_fan_label: 'None'
+      },
+      {
+        legacy: {
+          screen_name: 'Bob',
+          created_at: freshDate,
+          followers_count: 85,
+          friends_count: 1200,
+          statuses_count: 42,
+          following: false,
+          followed_by: true,
+          description: 'Quote author bio',
+          entities: { url: { urls: [{ expanded_url: 'javascript:alert(1)' }] } }
+        },
+        parody_commentary_fan_label: 'Parody'
+      }
+    ]
+  };
+  w.fetch = async () => ({ ok: true, url: 'https://x.com/i/api/graphql/test/HomeTimeline', clone: () => ({ json: async () => payload }) });
   try {
-    w.eval(bridge); await w.fetch('fixture'); await tick();
-    const user = messages[0].users[0];
-    assert.equal(user.count, 32);
-    assert.equal(user.bio, '简介');
-    assert.equal(user.following, true);
-    assert.equal(Object.hasOwn(user, 'followedBy'), false);
+    w.eval(bridge); w.eval(content);
+    await w.fetch('fixture'); await tick();
+    const userMessages = messages.filter(m => m.type === 'counts').flatMap(m => m.users);
+    const alice = userMessages.find(u => u.handle === 'alice');
+    const bob = userMessages.find(u => u.handle === 'bob');
+    assert.equal(alice.count, 1105230);
+    assert.equal(alice.followingCount, 240);
+    assert.equal(Object.hasOwn(alice, 'tweetsCount'), false);
+    assert.equal(alice.followedBy, true);
+    assert.deepEqual({ ...alice.website }, { label: 'openai.com/research', url: 'https://www.openai.com/research/' });
+    assert.equal(alice.affiliate, 'OpenAI');
+    assert.equal(alice.category, '企业家');
+    assert.equal(alice.pinnedTweetId, '1969488604771594628');
+    assert.equal(Object.hasOwn(alice, 'parodyLabel'), false);
+    assert.equal(Object.hasOwn(bob, 'website'), false);
+    assert.equal(bob.parodyLabel, 'Parody');
+
+    const profiles = main.querySelectorAll('[data-xfc-inline-profile]');
+    assert.equal(profiles.length, 2);
+    assert.equal(profiles[0].dataset.xfcLayout, 'card');
+    assert.equal(profiles[1].dataset.xfcLayout, 'quote');
+    assert.equal(profiles[0].querySelector('[data-xfc-count]').textContent, '110.5万');
+    assert.equal(profiles[0].querySelector('[data-xfc-following-count]').textContent, '240 关注');
+    assert.equal(profiles[0].querySelector('[data-xfc-joined]').textContent, '2007年');
+    assert.equal(profiles[0].querySelector('[data-xfc-location-inline]').textContent, 'San Francisco');
+    assert.equal(profiles[0].querySelector('[data-xfc-relation]').textContent, '互关');
+    assert.equal(profiles[0].querySelector('[data-xfc-website]').getAttribute('href'), 'https://www.openai.com/research/');
+    assert.equal(profiles[0].querySelector('[data-xfc-website]').textContent, 'openai.com/research');
+    assert.equal(profiles[1].querySelector('[data-xfc-joined]').dataset.xfcFresh, 'true');
+    assert.equal(profiles[1].querySelector('[data-xfc-joined]').textContent, '新号 · 45天');
+
+    profiles[0].querySelector('[data-xfc-toggle]').click(); await tick();
+    assert.equal(profiles[0].querySelector('[data-xfc-expanded]').hidden, false);
+    assert.equal(profiles[0].querySelector('[data-xfc-bio-row]').hidden, true);
+    assert.match(profiles[0].querySelector('[data-xfc-dossier-facts]').textContent, /1,105,230 粉丝.*240 关注.*2007年4月加入/);
+    assert.doesNotMatch(profiles[0].querySelector('[data-xfc-dossier]').textContent, /粉关比|14,767/);
+    assert.equal(profiles[0].querySelector('[data-xfc-inline-affiliate]').textContent, '隶属 OpenAI');
+    assert.equal(profiles[0].querySelector('[data-xfc-inline-category]').textContent, '企业家');
+    assert.equal(profiles[0].querySelector('[data-xfc-inline-location]').textContent, 'San Francisco');
+    assert.equal(profiles[0].querySelector('[data-xfc-dossier-website]').textContent, 'openai.com/research');
+    assert.equal(profiles[0].querySelector('[data-xfc-dossier-pinned]').textContent, '查看置顶帖');
+    assert.equal(
+      profiles[0].querySelector('[data-xfc-dossier-pinned]').getAttribute('href'),
+      'https://x.com/alice/status/1969488604771594628'
+    );
+
+    w.document.documentElement.setAttribute('data-xfc-show-author-profile', 'false');
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-inline-profile]').length, 0);
+    w.document.documentElement.setAttribute('data-xfc-show-author-profile', 'true');
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-inline-profile]').length, 2);
+  } finally { dom.window.close(); }
+});
+
+test('关闭信息流简介后作者卡只留一行，引用摘要隐藏，展开档案时才翻译并显示简介', async () => {
+  const { dom, w, main } = setup(`<article>${author('Alice')}<p>正文</p><div role="link">${author('Bob', false)}</div></article>`);
+  let calls = 0;
+  w.LanguageDetector = { create: async () => ({ detect: async () => [{ detectedLanguage: 'en' }] }) };
+  w.Translator = { create: async () => ({ translate: async () => { calls++; return '设计师'; } }) };
+  try {
+    w.document.documentElement.setAttribute('data-xfc-show-author-bio', 'false');
+    send(w, [
+      { handle: 'Alice', count: 10, bio: 'Designer', location: '上海', website: { label: 'example.com', url: 'https://example.com/' } },
+      { handle: 'Bob', count: 20, bio: 'Quote bio' }
+    ]);
+    await tick(); await tick();
+    const [card, quote] = main.querySelectorAll('[data-xfc-inline-profile]');
+    assert.equal(card.querySelector('[data-xfc-bio-row]').hidden, true);
+    assert.equal(card.querySelector('[data-xfc-location-inline]').textContent, '上海');
+    assert.equal(quote.querySelector('[data-xfc-summary]').hidden, true);
+    assert.equal(quote.querySelector('[data-xfc-chevron]').hidden, false);
+    assert.equal(calls, 0);
+
+    card.querySelector('[data-xfc-expand-toggle]').click(); await tick(); await tick();
+    assert.equal(calls, 1);
+    assert.equal(card.querySelector('[data-xfc-expanded]').hidden, false);
+    assert.equal(card.querySelector('[data-xfc-inline-bio]').textContent, '设计师');
+    assert.equal(card.querySelector('[data-xfc-dossier-website]').textContent, 'example.com');
+
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await tick();
+    assert.equal(card.querySelector('[data-xfc-bio-row]').hidden, true);
+    w.document.documentElement.setAttribute('data-xfc-show-author-bio', 'true'); await tick(); await tick();
+    assert.equal(card.querySelector('[data-xfc-bio-row]').hidden, false);
+    assert.equal(card.querySelector('[data-xfc-summary]').textContent, '设计师');
+    assert.equal(quote.querySelector('[data-xfc-summary]').hidden, false);
   } finally { dom.window.close(); }
 });

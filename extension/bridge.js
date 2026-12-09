@@ -4,8 +4,31 @@
   const MAX_USERS = 5000;
   const users = new Map();
   const tweets = new Map();
+  const texts = new Map();
+  const MAX_TEXT = 30000;
+  let pinnedListsCache = null;
+  const ownedListsCache = new Map();
+  const listMembersCache = new Map();
   const TTL = 30 * 60 * 1000;
-  const FIELDS = ['count', 'bio', 'location', 'following', 'followRequestSent', 'followBlocked'];
+  const FOLLOW_FIELDS = new Set(['following', 'followRequestSent', 'followBlocked']);
+  const FIELDS = [
+    'count', 'followingCount', 'createdAt',
+    'bio', 'location', 'website', 'followedBy',
+    'affiliate', 'category', 'pinnedTweetId', 'parodyLabel',
+    ...FOLLOW_FIELDS
+  ];
+  const MIN_CREATED_AT = Date.UTC(2006, 0, 1);
+
+  function parseWebUrl(entry) {
+    if (typeof entry?.expanded_url !== 'string' || !entry.expanded_url) return null;
+    try {
+      const target = new URL(entry.expanded_url);
+      if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+      const label = (target.hostname.replace(/^www\./, '') + target.pathname.replace(/\/$/, '')).slice(0, 120);
+      if (!label) return null;
+      return { label, url: target.href.slice(0, 500) };
+    } catch { return null; }
+  }
 
   function readableBio(text, urls) {
     let result = text;
@@ -37,13 +60,24 @@
         const key = handle.toLowerCase();
         const record = { handle: key };
         const following = node.relationship_perspectives?.following ?? node.legacy?.following ?? node.following;
+        const followedBy = node.relationship_perspectives?.followed_by ?? node.legacy?.followed_by ?? node.followed_by;
         const requested = node.follow_request_sent ?? node.legacy?.follow_request_sent;
-        const blocking = node.relationship_perspectives?.blocking ?? node.legacy?.blocking;
-        const blockedBy = node.relationship_perspectives?.blocked_by ?? node.legacy?.blocked_by;
+        const blocking = node.relationship_perspectives?.blocking ?? node.legacy?.blocking ?? node.blocking;
+        const blockedBy = node.relationship_perspectives?.blocked_by ?? node.legacy?.blocked_by ?? node.blocked_by;
         if (typeof following === 'boolean') record.following = following;
+        if (typeof followedBy === 'boolean') record.followedBy = followedBy;
         if (typeof requested === 'boolean') record.followRequestSent = requested;
         if (typeof blocking === 'boolean' || typeof blockedBy === 'boolean') record.followBlocked = blocking === true || blockedBy === true;
         if (Number.isSafeInteger(count) && count >= 0) record.count = count;
+        const followingCount = node.relationship_counts?.following ?? node.legacy?.friends_count ?? node.friends_count;
+        if (Number.isSafeInteger(followingCount) && followingCount >= 0) record.followingCount = followingCount;
+        const rawCreatedAt = node.core?.created_at ?? node.legacy?.created_at ?? node.created_at;
+        if (typeof rawCreatedAt === 'string' && rawCreatedAt) {
+          const parsedCreatedAt = Date.parse(rawCreatedAt);
+          if (Number.isFinite(parsedCreatedAt) && parsedCreatedAt >= MIN_CREATED_AT && parsedCreatedAt <= Date.now() + 86400000) {
+            record.createdAt = parsedCreatedAt;
+          }
+        }
         const bio = node.profile_bio?.description ?? node.legacy?.description ?? node.description;
         const location = node.location?.location ?? node.legacy?.location ?? node.location;
         if (typeof bio === 'string') {
@@ -52,6 +86,26 @@
           record.bio = readableBio(bio, urls).slice(0, 2000);
         }
         if (typeof location === 'string') record.location = location.slice(0, 300);
+        const urlEntities = node.profile_bio?.entities?.url?.urls
+          ?? node.legacy?.entities?.url?.urls ?? node.entities?.url?.urls;
+        if (Array.isArray(urlEntities) && urlEntities.length) {
+          const website = parseWebUrl(urlEntities[0]);
+          if (website) record.website = website;
+        }
+        const affiliate = node.affiliates_highlighted_label?.label?.description;
+        if (typeof affiliate === 'string' && affiliate.trim()) record.affiliate = affiliate.trim().slice(0, 120);
+        const categories = node.professional?.category;
+        if (Array.isArray(categories) && typeof categories[0]?.name === 'string' && categories[0].name.trim()) {
+          record.category = categories[0].name.trim().slice(0, 100);
+        }
+        const pinned = node.pinned_items?.tweet_ids_str ?? node.legacy?.pinned_tweet_ids_str;
+        if (Array.isArray(pinned) && typeof pinned[0] === 'string' && /^\d{1,25}$/.test(pinned[0])) {
+          record.pinnedTweetId = pinned[0];
+        }
+        const parody = node.parody_commentary_fan_label;
+        if (typeof parody === 'string' && parody.trim() && parody.trim() !== 'None') {
+          record.parodyLabel = parody.trim().slice(0, 40);
+        }
         if (Object.keys(record).length > 1) output.set(key, { ...output.get(key), ...record });
       }
       for (const value of Object.values(node)) {
@@ -61,10 +115,77 @@
     return [...output.values()];
   }
 
+  function httpUrl(value) {
+    if (typeof value !== 'string' || !value) return '';
+    try {
+      const target = new URL(value);
+      return target.protocol === 'http:' || target.protocol === 'https:' ? target.href.slice(0, 1000) : '';
+    } catch { return ''; }
+  }
+
+  // 只为「复制为 Markdown」整理 X 已返回的正文，不额外请求，仅在内存中短暂保留。
+  function tweetTextRecord(node, id, quotedId, now) {
+    const legacy = node.legacy || {};
+    const note = node.note_tweet?.note_tweet_results?.result;
+    const unescape = value => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    let text;
+    let urls;
+    if (typeof note?.text === 'string' && note.text) {
+      text = unescape(note.text);
+      urls = note.entity_set?.urls;
+    } else if (typeof legacy.full_text === 'string') {
+      // X 的 display_text_range 按反转义后的 Unicode 码点计数。
+      text = unescape(legacy.full_text);
+      const range = legacy.display_text_range;
+      if (Array.isArray(range) && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1]) && range[0] >= 0 && range[1] >= range[0]) {
+        text = Array.from(text).slice(range[0], range[1]).join('');
+      }
+      urls = legacy.entities?.urls;
+    } else return null;
+    const mediaEntities = Array.isArray(legacy.extended_entities?.media) ? legacy.extended_entities.media
+      : Array.isArray(legacy.entities?.media) ? legacy.entities.media : [];
+    for (const item of mediaEntities.slice(0, 20)) {
+      if (typeof item?.url === 'string' && item.url) text = text.split(item.url).join('');
+    }
+    if (Array.isArray(urls)) {
+      for (const entry of urls.slice(0, 50)) {
+        if (typeof entry?.url !== 'string' || !entry.url) continue;
+        const expanded = httpUrl(entry.expanded_url);
+        if (!expanded) continue;
+        const linksQuote = quotedId && expanded.match(/\/status(?:es)?\/(\d{1,25})/)?.[1] === quotedId;
+        text = text.split(entry.url).join(linksQuote ? '' : expanded);
+      }
+    }
+    text = text.replace(/[ \t]+$/gm, '').trim().slice(0, MAX_TEXT);
+    const record = { id, text, observedAt: now };
+    const rawAuthor = node.core?.user_results?.result;
+    const author = rawAuthor?.core || rawAuthor?.legacy ? rawAuthor : rawAuthor?.user;
+    const handle = author?.core?.screen_name ?? author?.legacy?.screen_name;
+    const name = author?.core?.name ?? author?.legacy?.name;
+    if (typeof handle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(handle)) record.authorHandle = handle;
+    if (typeof name === 'string' && name.trim()) record.authorName = name.trim().slice(0, 100);
+    const createdAt = Date.parse(legacy.created_at ?? node.created_at);
+    if (Number.isFinite(createdAt) && createdAt <= now + 86400000) record.createdAt = createdAt;
+    if (quotedId) record.quotedId = quotedId;
+    const media = [];
+    for (const item of mediaEntities.slice(0, 10)) {
+      const poster = httpUrl(item?.media_url_https);
+      if (item?.type === 'photo' && poster) media.push({ kind: 'photo', url: poster });
+      else if ((item?.type === 'video' || item?.type === 'animated_gif') && httpUrl(item.expanded_url)) {
+        media.push({ kind: item.type === 'video' ? 'video' : 'gif', url: httpUrl(item.expanded_url) });
+      }
+    }
+    if (media.length) record.media = media;
+    const articleTitle = node.article?.article_results?.result?.title;
+    if (typeof articleTitle === 'string' && articleTitle.trim()) record.articleTitle = articleTitle.trim().slice(0, 300);
+    return record;
+  }
+
   // Never request tweet details: these metrics come only from responses X already received.
   function consumeTweets(root) {
     const stack = [{ node: root, promoted: false }];
     const records = new Map();
+    const textRecords = new Map();
     let visited = 0;
     const now = Date.now();
     while (stack.length && visited++ < 50000) {
@@ -79,18 +200,34 @@
         const createdAt = Date.parse(node.legacy?.created_at ?? node.created_at);
         const record = { id, observedAt: now, valid: !promoted && node.views?.state === 'EnabledWithCount'
           && Number.isSafeInteger(views) && views >= 0 && Number.isFinite(createdAt) && createdAt <= now };
+        if (promoted) record.promoted = true;
         const quoted = node.quoted_status_result?.result;
         const quotedId = node.legacy?.quoted_status_id_str ?? quoted?.rest_id ?? quoted?.tweet?.rest_id;
         if (typeof quotedId === 'string' && /^\d{1,25}$/.test(quotedId)) record.quotedId = quotedId;
+        if (!promoted) {
+          const textRecord = tweetTextRecord(node, id, record.quotedId, now);
+          if (textRecord) textRecords.set(id, textRecord);
+        }
         if (record.valid) {
           Object.assign(record, { views, createdAt });
           for (const [field, source] of Object.entries({ likes: 'favorite_count', reposts: 'retweet_count', replies: 'reply_count', bookmarks: 'bookmark_count' })) {
             const value = node.legacy?.[source];
             if (Number.isSafeInteger(value) && value >= 0) record[field] = value;
           }
+          const rawAuthor = node.core?.user_results?.result;
+          const authorNode = rawAuthor?.core || rawAuthor?.legacy ? rawAuthor : rawAuthor?.user;
+          const authorHandle = authorNode?.core?.screen_name ?? authorNode?.legacy?.screen_name ?? authorNode?.screen_name;
+          if (typeof authorHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(authorHandle)) {
+            record.authorHandle = authorHandle.toLowerCase();
+          }
+          const authorFollowers = authorNode?.relationship_counts?.followers
+            ?? authorNode?.legacy?.followers_count ?? authorNode?.followers_count;
+          if (Number.isSafeInteger(authorFollowers) && authorFollowers >= 0) {
+            record.authorFollowers = authorFollowers;
+          }
         }
         // If any occurrence belongs to an ad, fail closed for that response.
-        if (records.get(id)?.valid !== false) records.set(id, record);
+        if (records.get(id)?.valid !== false || (promoted && !records.get(id)?.promoted)) records.set(id, record);
       }
       for (const value of Object.values(node)) {
         if (value && typeof value === 'object') stack.push({ node: value, promoted });
@@ -100,11 +237,21 @@
     for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
     while (tweets.size > MAX_USERS) tweets.delete(tweets.keys().next().value);
     publishTweets([...records.values()]);
+    for (const [id, record] of textRecords) { texts.delete(id); texts.set(id, record); }
+    for (const [id, record] of texts) if (now - record.observedAt >= TTL) texts.delete(id);
+    while (texts.size > MAX_USERS) texts.delete(texts.keys().next().value);
+    publishTexts([...textRecords.values()]);
   }
 
   function publishTweets(records) {
     for (let i = 0; i < records.length; i += 250) {
       window.postMessage({ channel: CHANNEL, type: 'tweets', tweets: records.slice(i, i + 250) }, location.origin);
+    }
+  }
+
+  function publishTexts(records) {
+    for (let i = 0; i < records.length; i += 100) {
+      window.postMessage({ channel: CHANNEL, type: 'texts', texts: records.slice(i, i + 100) }, location.origin);
     }
   }
 
@@ -114,47 +261,302 @@
     }
   }
 
-  function consume(json, url) {
+  function publishLists(payload) {
+    window.postMessage({ channel: CHANNEL, type: 'lists', ...payload }, location.origin);
+  }
+
+  function parseJsonSafe(raw) {
+    if (typeof raw !== 'string' || !raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+
+  function parseListObject(node) {
+    if (!node || typeof node !== 'object') return null;
+    const id = typeof node.id_str === 'string' ? node.id_str : '';
+    const name = typeof node.name === 'string' ? node.name.trim() : '';
+    if (!/^\d{1,25}$/.test(id) || !name) return null;
+    if (node.mode === undefined && node.member_count === undefined && node.pinning === undefined && node.is_member === undefined) {
+      return null;
+    }
+    const rawMode = typeof node.mode === 'string' ? node.mode.toLowerCase() : '';
+    const mode = rawMode === 'private' ? 'Private' : rawMode === 'public' ? 'Public' : '';
+    const rawOwner = node.user_results?.result?.core?.screen_name
+      ?? node.user_results?.result?.legacy?.screen_name
+      ?? node.user?.screen_name;
+    const ownerHandle = typeof rawOwner === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(rawOwner)
+      ? rawOwner.toLowerCase()
+      : '';
+    const record = { id, name: name.slice(0, 120) };
+    if (mode) record.mode = mode;
+    if (ownerHandle) record.ownerHandle = ownerHandle;
+    if (typeof node.pinning === 'boolean') record.pinned = node.pinning;
+    if (Number.isSafeInteger(node.member_count) && node.member_count >= 0) record.memberCount = node.member_count;
+    if (typeof node.is_member === 'boolean') record.isMember = node.is_member;
+    return record;
+  }
+
+  function mergeOwnedList(record, now) {
+    const previous = ownedListsCache.get(record.id)?.value || {};
+    const merged = { ...previous, ...record };
+    delete merged.isMember;
+    ownedListsCache.set(record.id, { value: merged, at: now });
+    while (ownedListsCache.size > 200) ownedListsCache.delete(ownedListsCache.keys().next().value);
+  }
+
+  function extractListsFromTree(root) {
+    const output = new Map();
+    const stack = [root];
+    let visited = 0;
+    while (stack.length && visited++ < 50000) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      const parsed = parseListObject(node);
+      if (parsed) {
+        const existing = output.get(parsed.id) || {};
+        output.set(parsed.id, { ...existing, ...parsed });
+      }
+      for (const value of Object.values(node)) {
+        if (value && typeof value === 'object') stack.push(value);
+      }
+    }
+    return [...output.values()];
+  }
+
+  function extractListMemberHandles(root) {
+    const handles = new Set();
+    let hasBottomCursor = false;
+    const stack = [root];
+    let visited = 0;
+    while (stack.length && visited++ < 50000) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      if (node.cursorType === 'Bottom' && typeof node.value === 'string' && !/^0\|/.test(node.value)) {
+        hasBottomCursor = true;
+      }
+      if (node.itemType === 'TimelineUser' || node.__typename === 'TimelineUser') {
+        const user = node.user_results?.result;
+        const rawHandle = user?.core?.screen_name ?? user?.legacy?.screen_name ?? user?.screen_name;
+        if (typeof rawHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(rawHandle)) {
+          handles.add(rawHandle.toLowerCase());
+        }
+        continue;
+      }
+      for (const value of Object.values(node)) {
+        if (value && typeof value === 'object') stack.push(value);
+      }
+    }
+    return { handles: [...handles], hasBottomCursor };
+  }
+
+  function extractListTimelineAuthors(root) {
+    const handles = new Set();
+    const stack = [{ node: root, promoted: false }];
+    let visited = 0;
+    while (stack.length && visited++ < 50000) {
+      const { node, promoted: inherited } = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      const promoted = inherited || Object.hasOwn(node, 'promotedMetadata')
+        || Object.hasOwn(node, 'promoted_metadata') || /^promoted-/.test(node.entryId || node.entry_id || '');
+      if (node.itemType === 'TimelineTweet' || node.__typename === 'TimelineTweet') {
+        if (!promoted) {
+          const rawResult = node.tweet_results?.result;
+          const tweet = rawResult?.__typename === 'TweetWithVisibilityResults' ? rawResult.tweet : rawResult;
+          const rawAuthor = tweet?.core?.user_results?.result;
+          const authorNode = rawAuthor?.core || rawAuthor?.legacy ? rawAuthor : rawAuthor?.user;
+          const rawHandle = authorNode?.core?.screen_name ?? authorNode?.legacy?.screen_name ?? authorNode?.screen_name;
+          if (typeof rawHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(rawHandle)) {
+            handles.add(rawHandle.toLowerCase());
+          }
+        }
+        continue;
+      }
+      for (const value of Object.values(node)) {
+        if (value && typeof value === 'object') stack.push({ node: value, promoted });
+      }
+    }
+    return [...handles];
+  }
+
+  function rememberListMembers(listId, handles, complete, now) {
+    const cached = listMembersCache.get(listId);
+    const set = complete ? new Set() : new Set(cached?.handles || []);
+    for (const handle of handles) {
+      if (set.size >= MAX_USERS) break;
+      set.add(handle);
+    }
+    listMembersCache.set(listId, { handles: [...set], complete: Boolean(complete || cached?.complete), at: now });
+    while (listMembersCache.size > 30) listMembersCache.delete(listMembersCache.keys().next().value);
+  }
+
+  function consumeLists(json, url, requestBody, now) {
+    if (typeof url !== 'string' || !json || typeof json !== 'object') return;
+    let parsedUrl;
+    try { parsedUrl = new URL(url, location.href); } catch { return; }
+    const path = parsedUrl.pathname;
+    const queryVars = parseJsonSafe(parsedUrl.searchParams.get('variables'));
+
+    if (/\/i\/api\/graphql\/[^/]+\/PinnedTimelines$/.test(path)) {
+      const items = json?.data?.pinned_timelines?.pinned_timelines;
+      if (!Array.isArray(items)) return;
+      const lists = [];
+      for (const item of items) {
+        if (item?.__typename !== 'ListPinnedTimeline') continue;
+        const parsed = parseListObject(item.list);
+        if (!parsed) continue;
+        parsed.pinned = true;
+        lists.push(parsed);
+        mergeOwnedList(parsed, now);
+      }
+      pinnedListsCache = { lists, at: now };
+      publishLists({ kind: 'pinned', lists, observedAt: now });
+      return;
+    }
+
+    if (/\/i\/api\/graphql\/[^/]+\/(?:ListsManagementPageTimeline|ListOwnerships)$/.test(path)) {
+      const isOwnerships = path.endsWith('/ListOwnerships');
+      const lists = extractListsFromTree(json);
+      for (const item of lists) mergeOwnedList(item, now);
+      const rawTarget = queryVars?.isListMemberTargetUserId;
+      const targetUserId = typeof rawTarget === 'string' && /^\d{1,25}$/.test(rawTarget) ? rawTarget : '';
+      publishLists({ kind: isOwnerships ? 'ownerships' : 'management', lists, targetUserId, observedAt: now });
+      return;
+    }
+
+    if (/^\/i\/api\/1\.1\/lists\/memberships\.json$/.test(path)) {
+      const rawTarget = parsedUrl.searchParams.get('user_id');
+      const targetUserId = typeof rawTarget === 'string' && /^\d{1,25}$/.test(rawTarget) ? rawTarget : '';
+      const rawLists = Array.isArray(json.lists) ? json.lists : [];
+      const lists = [];
+      for (const item of rawLists) {
+        const parsed = parseListObject(item);
+        if (!parsed) continue;
+        parsed.isMember = true;
+        lists.push(parsed);
+      }
+      publishLists({ kind: 'memberships', lists, targetUserId, observedAt: now });
+      return;
+    }
+
+    if (/\/i\/api\/graphql\/[^/]+\/ListMembers$/.test(path)) {
+      const rawListId = queryVars?.listId ?? queryVars?.rest_id;
+      const listId = typeof rawListId === 'string' && /^\d{1,25}$/.test(rawListId) ? rawListId : '';
+      if (!listId) return;
+      const { handles, hasBottomCursor } = extractListMemberHandles(json);
+      const complete = !queryVars?.cursor && !hasBottomCursor;
+      rememberListMembers(listId, handles, complete, now);
+      publishLists({ kind: 'members', listId, handles, complete, observedAt: now });
+      return;
+    }
+
+    if (/\/i\/api\/graphql\/[^/]+\/ListLatestTweetsTimeline$/.test(path)) {
+      const rawListId = queryVars?.listId;
+      const listId = typeof rawListId === 'string' && /^\d{1,25}$/.test(rawListId) ? rawListId : '';
+      if (!listId) return;
+      const handles = extractListTimelineAuthors(json);
+      if (handles.length) rememberListMembers(listId, handles, false, now);
+      publishLists({ kind: 'timeline', listId, handles, observedAt: now });
+      return;
+    }
+
+    const mutationMatch = path.match(/\/i\/api\/graphql\/[^/]+\/(ListAddMember|ListRemoveMember)$/);
+    if (mutationMatch) {
+      const action = mutationMatch[1] === 'ListAddMember' ? 'add' : 'remove';
+      const bodyJson = parseJsonSafe(requestBody);
+      const reqVars = bodyJson?.variables && typeof bodyJson.variables === 'object' ? bodyJson.variables : {};
+      const parsedList = parseListObject(json?.data?.list);
+      const rawListId = parsedList?.id ?? (typeof reqVars.listId === 'string' ? reqVars.listId : '');
+      const listId = /^\d{1,25}$/.test(rawListId) ? rawListId : '';
+      const userId = typeof reqVars.userId === 'string' && /^\d{1,25}$/.test(reqVars.userId) ? reqVars.userId : '';
+      // X 在列表写入成功返回 data.list 时仍可能附带子字段（如 default_banner_media_results）非致命解码错误。
+      const fatalError = Array.isArray(json?.errors)
+        && json.errors.some(err => !Array.isArray(err?.path) || err.path.length <= 1);
+      const ok = !fatalError && Boolean(parsedList || (!json?.errors?.length && json?.data));
+      if (parsedList) mergeOwnedList(parsedList, now);
+      publishLists({ kind: 'member-mutation', action, listId, userId, list: parsedList || undefined, ok, observedAt: now });
+    }
+  }
+
+  function shouldCaptureRequestBody(url) {
+    return typeof url === 'string' && /\/i\/api\/graphql\/[^/]+\/(?:ListAddMember|ListRemoveMember)(?:\?|$)/.test(url);
+  }
+
+  function consume(json, url, startedAt, requestBody = null) {
     const records = extractUsers(json);
     consumeTweets(json);
-    const action = typeof url === 'string' && url.match(/\/friendships\/(create|destroy|cancel)\.json(?:\?|$)/)?.[1];
+    const friendshipAction = typeof url === 'string' && url.match(/\/friendships\/(create|destroy|cancel)\.json(?:\?|$)/)?.[1];
+    const blockAction = typeof url === 'string' && url.match(/\/blocks\/(create|destroy)\.json(?:\?|$)/)?.[1];
+    const action = friendshipAction || blockAction;
     if (action && json?.errors) return;
-    // 原生关注接口成功时 following 仍可能是操作前的值，以成功动作和请求中标识为准。
-    if (action && (json?.screen_name || json?.legacy?.screen_name)) {
+    // 原生关注/屏蔽接口成功时状态字段仍可能是操作前的值，以成功动作和请求中标识为准。
+    const rawTarget = json?.screen_name ?? json?.legacy?.screen_name;
+    const targetHandle = typeof rawTarget === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(rawTarget) ? rawTarget.toLowerCase() : null;
+    if (action && targetHandle && !records.some(record => record.handle === targetHandle)) {
+      records.push({ handle: targetHandle });
+    }
+    if (friendshipAction && targetHandle) {
       for (const record of records) {
-        if (record.handle !== (json.screen_name ?? json.legacy.screen_name).toLowerCase()) continue;
-        record.following = action === 'create' && record.followRequestSent !== true;
-        if (action !== 'create') record.followRequestSent = false;
+        if (record.handle !== targetHandle) continue;
+        record.following = friendshipAction === 'create' && record.followRequestSent !== true;
+        if (friendshipAction !== 'create') record.followRequestSent = false;
+      }
+    }
+    if (blockAction && targetHandle) {
+      for (const record of records) {
+        if (record.handle !== targetHandle) continue;
+        if (blockAction === 'create') {
+          record.followBlocked = true;
+          record.following = false;
+          record.followRequestSent = false;
+        } else {
+          record.followBlocked = (json?.blocked_by ?? json?.legacy?.blocked_by) === true;
+        }
       }
     }
     const now = Date.now();
+    const updates = [];
     for (const record of records) {
       const cached = users.get(record.handle) || {};
+      const update = { handle: record.handle };
       for (const field of FIELDS) {
-        if (Object.hasOwn(record, field)) cached[field] = { value: record[field], at: now };
+        if (!Object.hasOwn(record, field)) continue;
+        const followField = FOLLOW_FIELDS.has(field);
+        // A late profile read may describe the relationship before a completed follow action.
+        const at = followField && !action ? startedAt : now;
+        const previous = cached[field]?.at;
+        if (followField && (previous > at || (!action && previous === at))) continue;
+        cached[field] = { value: record[field], at };
+        update[field] = record[field];
+        if (followField) (update.observedAt ||= {})[field] = at;
       }
+      if (Object.keys(update).length === 1) continue;
       users.delete(record.handle);
       users.set(record.handle, cached);
+      updates.push(update);
     }
     while (users.size > MAX_USERS) users.delete(users.keys().next().value);
-    publish(records);
+    publish(updates);
+    consumeLists(json, url, requestBody, now);
   }
 
   function isUserResponse(url) {
     try {
       const parsed = new URL(url, location.href);
       return parsed.origin === location.origin && (parsed.pathname.startsWith('/i/api/graphql/')
-        || /^\/i\/api\/1\.1\/friendships\/(create|destroy|cancel)\.json$/.test(parsed.pathname));
+        || /^\/i\/api\/1\.1\/(?:friendships\/(create|destroy|cancel)|blocks\/(create|destroy)|lists\/memberships)\.json$/.test(parsed.pathname));
     } catch { return false; }
   }
 
   // 克隆响应，不消耗 X 自己需要读取的正文；额外处理失败不能影响原请求。
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
+    const startedAt = Date.now();
+    const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url;
+    const rawBody = args[1]?.body;
+    const requestBody = shouldCaptureRequestBody(reqUrl) && typeof rawBody === 'string' && rawBody.length <= 20000 ? rawBody : null;
     const pending = Reflect.apply(originalFetch, this, args);
     pending.then(response => {
       if (response.ok && isUserResponse(response.url)) {
-        response.clone().json().then(json => consume(json, response.url)).catch(() => {});
+        response.clone().json().then(json => consume(json, response.url, startedAt, requestBody)).catch(() => {});
       }
     }).catch(() => {});
     return pending;
@@ -163,11 +565,15 @@
   // X 当前使用 XHR，兼容将来改用 fetch 的情况。
   const originalSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...args) {
+    const startedAt = Date.now();
+    const rawBody = args[0];
+    const bodySnapshot = typeof rawBody === 'string' && rawBody.length <= 20000 ? rawBody : null;
     this.addEventListener('loadend', () => {
       try {
         if (this.status < 200 || this.status >= 300 || !isUserResponse(this.responseURL)) return;
-        if (this.responseType === 'json') consume(this.response, this.responseURL);
-        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL);
+        const requestBody = shouldCaptureRequestBody(this.responseURL) ? bodySnapshot : null;
+        if (this.responseType === 'json') consume(this.response, this.responseURL, startedAt, requestBody);
+        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL, startedAt, requestBody);
       } catch { /* 非 JSON 或接口异常时，不改动页面行为。 */ }
     }, { once: true });
     return Reflect.apply(originalSend, this, args);
@@ -191,5 +597,19 @@
     }
     publish(records);
     publishTweets([...tweets.values()].filter(record => now - record.observedAt < TTL));
+    publishTexts([...texts.values()].filter(record => now - record.observedAt < TTL));
+    if (pinnedListsCache && now - pinnedListsCache.at < TTL) {
+      publishLists({ kind: 'pinned', lists: pinnedListsCache.lists, observedAt: pinnedListsCache.at });
+    }
+    const owned = [];
+    for (const [id, entry] of ownedListsCache) {
+      if (now - entry.at < TTL) owned.push(entry.value);
+      else ownedListsCache.delete(id);
+    }
+    if (owned.length) publishLists({ kind: 'management', lists: owned, observedAt: now });
+    for (const [listId, entry] of listMembersCache) {
+      if (now - entry.at < TTL) publishLists({ kind: 'members', listId, handles: entry.handles, complete: entry.complete, observedAt: entry.at });
+      else listMembersCache.delete(listId);
+    }
   });
 })();

@@ -1,4 +1,4 @@
-# XpandMax · Chrome Web Store 上架材料
+# XPand · Chrome Web Store 上架材料
 
 - 商店安装包：运行 `npm run package:store`，输出 `dist/xpandmax-版本号-chrome-web-store.zip`，`manifest.json` 直接位于 ZIP 根目录。
 - 图标：`extension/icons/`，包含 16、32、48、128 像素 PNG。

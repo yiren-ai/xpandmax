@@ -1,9 +1,11 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>XpandMax isolated extension test</title>
+<title>(5) XpandMax isolated extension test</title>
 <style>
 body { margin:0; font:15px system-ui; background:white; color:#0f1419; }
 main { max-width:600px; margin:auto; padding:20px; }
+nav { display:flex; gap:12px; padding:12px 20px; border-bottom:1px solid #eff3f4; font-size:13px; }
+header[role="banner"] nav { flex-wrap:wrap; align-items:center; }
 article { padding:20px 0; border-bottom:1px solid #eff3f4; }
 [data-testid="User-Name"] { display:flex; align-items:center; min-width:0; }
 [data-testid="User-Name"] > div { display:flex; align-items:center; min-width:0; }
@@ -12,13 +14,30 @@ time { color:#536471; margin-left:6px; }
 [role="link"] { border:1px solid #cfd9de; border-radius:12px; padding:16px; margin-top:16px; }
 button { cursor:pointer; }
 </style>
+<header role="banner"><nav>
+<a href="/home" data-testid="AppTabBar_Home_Link">主页</a>
+<a href="/notifications" data-testid="AppTabBar_Notifications_Link">通知 <span id="notif-badge" aria-live="polite">5</span></a>
+<a href="/i/chat" data-testid="AppTabBar_DirectMessage_Link">聊天 <span id="chat-badge" aria-live="polite">2</span></a>
+<a href="/fixture_me" data-testid="AppTabBar_Profile_Link">个人资料</a>
+</nav></header>
+<div data-testid="chat-drawer-root"><button data-testid="chat-drawer-main" type="button"><span id="drawer-badge">2</span></button></div>
 <main data-testid="primaryColumn">
 <h1>扩展自动验收 · 合成账号</h1>
+<div role="tablist" style="display:flex;gap:12px;border-bottom:1px solid #eff3f4;padding-bottom:8px;margin-bottom:8px">
+  <button id="tab-foryou" role="tab" type="button" aria-selected="true" style="border:0;background:none;font:600 14px system-ui">为你推荐</button>
+  <button id="tab-following" role="tab" type="button" aria-selected="false" style="border:0;background:none;font:400 14px system-ui;color:#536471">正在关注</button>
+  <button id="tab-special" role="tab" type="button" aria-selected="false" style="border:0;background:none;font:400 14px system-ui;color:#536471">特别关注</button>
+</div>
 <article data-testid="tweet">
-<div data-testid="User-Name"><div><a href="/fixture_author">测试作者</a></div><div><a href="/fixture_author/status/101"><time>1 小时</time></a></div></div>
+<div><div style="display:flex;align-items:center;justify-content:space-between"><div data-testid="User-Name"><div><a href="/fixture_author">测试作者</a></div><div><a href="/fixture_author/status/101"><time>1 小时</time></a></div></div><button data-testid="caret" type="button" style="border:0;background:none;padding:0">···</button></div></div>
 <p>原帖与无独立链接的引用帖应分别显示流速。</p>
 <div role="link"><div data-testid="User-Name"><div>引用作者</div><div><span>@fixture_quote</span><div><time id="quote-time">2 小时</time></div></div></div><p>引用卡片不使用原帖的数据。</p></div>
-<div role="group">回复 · 转发 · 喜欢</div>
+<div role="group" style="display:flex;justify-content:space-between;column-gap:4px;margin-top:12px;font-size:13px;color:#536471"><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="reply" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">12</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="retweet" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">8</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="like" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">128</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><span>9.2万</span></div><div style="display:flex"><button id="share-101" aria-haspopup="menu" aria-expanded="false" aria-label="分享帖子" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">分享</button></div></div>
+</article>
+<article data-testid="tweet" id="tweet-followed">
+<div><div style="display:flex;align-items:center;justify-content:space-between"><div data-testid="User-Name"><div><a href="/fixture_mutual">已关作者</a></div><div><a href="/fixture_mutual/status/104"><time>2 小时</time></a></div></div><button data-testid="caret" type="button" style="border:0;background:none;padding:0">···</button></div></div>
+<p>已关注作者卡片应显示点赞旁取关与右上角屏蔽入口。</p>
+<div role="group" style="display:flex;justify-content:space-between;column-gap:4px;margin-top:12px;font-size:13px;color:#536471"><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="reply" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">10</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="retweet" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">3</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="like" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">12</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><span>1,200</span></div></div>
 </article>
 <article data-testid="tweet"><div data-testid="User-Name"><a href="/fixture_ad">广告样本</a><a href="/fixture_ad/status/103"><time>1 小时</time></a></div><p>广告不显示流速徽章。</p></article>
 <button id="reuse">复用原帖节点</button>
@@ -30,7 +49,182 @@ const times = new URLSearchParams(location.search);
 document.querySelector('#quote-time').dateTime = times.get('quoteTime');
 document.querySelector('#reuse').onclick = () => document.querySelector('a[href*="/status/101"]').href = '/fixture_author/status/999';
 document.querySelector('#restore').onclick = () => document.querySelector('a[href*="/status/999"]').href = '/fixture_author/status/101';
-function receive() { return fetch('/i/api/graphql/fixture/HomeTimeline').then(r=>r.json()); }
+function selectTab(activeId) {
+  for (const id of ['#tab-foryou', '#tab-following', '#tab-special']) {
+    document.querySelector(id).setAttribute('aria-selected', String(id === activeId));
+  }
+}
+document.querySelector('#tab-foryou').onclick = () => selectTab('#tab-foryou');
+document.querySelector('#tab-following').onclick = () => selectTab('#tab-following');
+document.querySelector('#tab-special').onclick = () => selectTab('#tab-special');
+window.__notInterestedClicks = 0;
+window.__unfollowClicks = 0;
+window.__followClicks = 0;
+window.__blockMenuClicks = 0;
+window.__blockConfirmClicks = 0;
+window.__specialListAddClicks = 0;
+window.__specialListRemoveClicks = 0;
+window.__specialMemberState = false;
+window.__followedState = true;
+window.__copyLinkClicks = 0;
+const shareButton = document.querySelector('#share-101');
+shareButton.onclick = () => {
+  const existing = document.querySelector('[data-fixture-share-menu]');
+  if (existing) { existing.remove(); shareButton.setAttribute('aria-expanded', 'false'); return; }
+  shareButton.setAttribute('aria-expanded', 'true');
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('data-fixture-share-menu', '');
+  for (const label of ['复制链接', '通过……分享帖子', '书签']) {
+    const item = document.createElement('div');
+    item.setAttribute('role', 'menuitem');
+    item.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19"><path d="M4 4h16v16H4z"></path></svg><span></span>';
+    item.querySelector('span').textContent = label;
+    item.onclick = () => {
+      if (label === '复制链接') window.__copyLinkClicks++;
+      menu.remove();
+      shareButton.setAttribute('aria-expanded', 'false');
+    };
+    menu.append(item);
+  }
+  document.body.append(menu);
+};
+document.querySelector('[data-testid="caret"]').onclick = () => {
+  const caret = document.querySelector('[data-testid="caret"]');
+  const existing = document.querySelector('[role="menu"]');
+  if (existing) { existing.remove(); caret.setAttribute('aria-expanded', 'false'); return; }
+  caret.setAttribute('aria-expanded', 'true');
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  for (const label of ['对这条帖子不感兴趣', '关注 @fixture_author']) {
+    const item = document.createElement('div');
+    item.setAttribute('role', 'menuitem');
+    item.textContent = label;
+    item.onclick = () => {
+      if (label === '对这条帖子不感兴趣') {
+        window.__notInterestedClicks++;
+        const article = caret.closest('article');
+        if (article) article.dataset.dismissed = 'true';
+      }
+      menu.remove();
+      caret.setAttribute('aria-expanded', 'false');
+    };
+    menu.append(item);
+  }
+  document.body.append(menu);
+};
+const followedCaret = document.querySelector('#tweet-followed [data-testid="caret"]');
+followedCaret.onclick = () => {
+  const existing = document.querySelector('[role="menu"]');
+  if (existing) { existing.remove(); followedCaret.setAttribute('aria-expanded', 'false'); return; }
+  followedCaret.setAttribute('aria-expanded', 'true');
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  const entries = [
+    { text: window.__followedState ? '取消关注 @fixture_mutual' : '关注 @fixture_mutual', testid: null },
+    { text: '从列表中添加/移除', testid: null, href: '/i/lists/add_member' },
+    { text: '隐藏', testid: null },
+    { text: '屏蔽 @fixture_mutual', testid: 'block' }
+  ];
+  for (const entry of entries) {
+    const item = document.createElement(entry.href ? 'a' : 'div');
+    item.setAttribute('role', 'menuitem');
+    if (entry.href) item.setAttribute('href', entry.href);
+    if (entry.testid) item.setAttribute('data-testid', entry.testid);
+    item.textContent = entry.text;
+    item.onclick = ev => {
+      if (entry.href) ev.preventDefault();
+      menu.remove();
+      if (entry.testid !== 'block') followedCaret.setAttribute('aria-expanded', 'false');
+      if (entry.text === '取消关注 @fixture_mutual') {
+        window.__unfollowClicks++;
+        window.__followedState = false;
+        fetch('/i/api/1.1/friendships/destroy.json', { method: 'POST' });
+      } else if (entry.text === '关注 @fixture_mutual') {
+        window.__followClicks++;
+        window.__followedState = true;
+        fetch('/i/api/1.1/friendships/create.json', { method: 'POST' });
+      } else if (entry.href === '/i/lists/add_member') {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.setAttribute('data-testid', 'app-bar-close');
+        closeBtn.onclick = () => dialog.remove();
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.textContent = '保存';
+        saveBtn.disabled = true;
+        saveBtn.setAttribute('aria-disabled', 'true');
+        const createLink = document.createElement('a');
+        createLink.href = '/i/lists/create';
+        createLink.textContent = '创建新列表';
+        const cell = document.createElement('div');
+        cell.setAttribute('data-testid', 'listCell');
+        cell.setAttribute('role', 'checkbox');
+        cell.setAttribute('aria-checked', String(window.__specialMemberState));
+        cell.innerHTML = '<div dir="ltr"><span>特别关注</span></div><a role="link" href="/fixture_me">@fixture_me</a>';
+        let dirty = false;
+        cell.onclick = () => {
+          dirty = !dirty;
+          cell.setAttribute('aria-checked', String(dirty ? !window.__specialMemberState : window.__specialMemberState));
+          saveBtn.disabled = !dirty;
+          saveBtn.setAttribute('aria-disabled', String(!dirty));
+        };
+        saveBtn.onclick = () => {
+          if (saveBtn.disabled) return;
+          const adding = !window.__specialMemberState;
+          window.__specialMemberState = adding;
+          if (adding) window.__specialListAddClicks++;
+          else window.__specialListRemoveClicks++;
+          fetch(adding ? '/i/api/graphql/fixture/ListAddMember' : '/i/api/graphql/fixture/ListRemoveMember', {
+            method: 'POST',
+            body: JSON.stringify({ variables: { listId: '2129085444763869289', userId: '104' } })
+          }).then(() => setTimeout(() => dialog.remove(), 20));
+        };
+        dialog.append(closeBtn, saveBtn, createLink);
+        document.body.append(dialog);
+        fetch('/i/api/1.1/lists/memberships.json?user_id=104').then(() => {
+          dialog.append(cell);
+          fetch('/i/api/graphql/fixture/ListOwnerships?variables=%7B%22isListMemberTargetUserId%22%3A%22104%22%7D');
+        });
+      } else if (entry.testid === 'block') {
+        window.__blockMenuClicks++;
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('data-testid', 'confirmationSheetDialog');
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.setAttribute('data-testid', 'confirmationSheetConfirm');
+        confirmBtn.textContent = '屏蔽';
+        confirmBtn.onclick = () => {
+          window.__blockConfirmClicks++;
+          dialog.remove();
+          followedCaret.setAttribute('aria-expanded', 'false');
+          fetch('/i/api/1.1/blocks/create.json', { method: 'POST' });
+        };
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.setAttribute('data-testid', 'confirmationSheetCancel');
+        cancelBtn.textContent = '取消';
+        cancelBtn.onclick = () => {
+          dialog.remove();
+          document.body.append(menu);
+        };
+        dialog.append(confirmBtn, cancelBtn);
+        document.body.append(dialog);
+      }
+    };
+    menu.append(item);
+  }
+  document.body.append(menu);
+};
+function receive() {
+  return Promise.all([
+    fetch('/i/api/graphql/fixture/PinnedTimelines?variables=%7B%7D').then(r => r.json()),
+    fetch('/i/api/graphql/fixture/HomeTimeline').then(r => r.json())
+  ]);
+}
 document.querySelector('#refresh').onclick = receive;
 receive();
 </script>

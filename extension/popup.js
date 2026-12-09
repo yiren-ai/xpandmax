@@ -231,4 +231,16 @@
     }
     say('');
   });
+
+  const langSwitch = $('lang-switch');
+  const i18n = globalThis.xpandmaxI18n;
+  if (langSwitch && i18n?.setLang) {
+    const next = i18n.lang === 'en' ? 'zh' : 'en';
+    langSwitch.textContent = next === 'en' ? 'English' : '中文';
+    langSwitch.lang = next === 'en' ? 'en' : 'zh-CN';
+    langSwitch.addEventListener('click', () => {
+      i18n.setLang(next);
+      location.reload();
+    });
+  }
 })();

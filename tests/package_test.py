@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import unittest
 import zipfile
@@ -18,7 +19,8 @@ class PackageTests(unittest.TestCase):
         output = packaging.build()
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(set(archive.namelist()), {
-                "extension/manifest.json", "extension/bridge.js", "extension/content.js",
+                "extension/manifest.json", "extension/_locales/en/messages.json", "extension/_locales/zh_CN/messages.json",
+                "extension/bridge.js", "extension/content.js",
                 "extension/velocity.js", "extension/content.css", "extension/translation.js", "README.md", "LICENSE", "PRIVACY.md", "docs/preview.svg",
                 "extension/translation-background.js", "extension/translation-options.html", "extension/translation-options.js", "extension/translation-options.css",
                 "extension/settings.js", "extension/follow.js", "extension/popup.html", "extension/popup.js", "extension/popup.css",
@@ -48,6 +50,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(names, {"manifest.json", "bridge.js", "content.js", "velocity.js", "content.css", "translation.js", "translation-background.js", "translation-options.html", "translation-options.js", "translation-options.css", "settings.js", "follow.js", "not-interested.js", "article.js", "popup.html", "popup.js", "popup.css",
                                     "special-follow.js", "share.js", "filter-rules.js", "filter.js", "filter-options.html", "filter-options.js", "i18n.js", "page-i18n.js",
                                     "icons/icon16.png", "icons/icon32.png", "icons/icon48.png", "icons/icon128.png",
+                                    "_locales/en/messages.json", "_locales/zh_CN/messages.json",
                                     "LICENSE", "PRIVACY.md"})
             manifest = json.loads(archive.read("manifest.json"))
             self.assertIn(manifest['action']['default_popup'], names)
@@ -63,6 +66,14 @@ class PackageTests(unittest.TestCase):
             for name in names:
                 source = ROOT / name if name in ["LICENSE", "PRIVACY.md"] else ROOT / "extension" / name
                 self.assertEqual(archive.read(name), source.read_bytes())
+            self.assertIn(f"_locales/{manifest['default_locale']}/messages.json", names)
+            keys = set(re.findall(r"__MSG_(\w+)__", json.dumps(manifest)))
+            self.assertEqual(keys, {"extName", "extDescription", "actionTitle"})
+            for locale in ["en", "zh_CN"]:
+                messages = json.loads(archive.read(f"_locales/{locale}/messages.json"))
+                self.assertEqual(set(messages), keys)
+                self.assertEqual(messages["extName"]["message"], "XPand")
+                self.assertLessEqual(len(messages["extDescription"]["message"]), 132)
 
     def test_store_checksum_and_reproducibility(self):
         output = packaging.build(store=True)

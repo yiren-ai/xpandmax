@@ -1,15 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 const i18nScript = fs.readFileSync('extension/i18n.js', 'utf8');
 const rulesScript = fs.readFileSync('extension/filter-rules.js', 'utf8');
 const CJK = /[\u4e00-\u9fff]/;
 
-function load(file, language, stored = {}, extra = []) {
-  const dom = new JSDOM(fs.readFileSync(`extension/${file}`, 'utf8'), { runScripts: 'outside-only' });
+function load(file, language, stored = {}, extra = [], uiLang = null) {
+  const dom = new JSDOM(fs.readFileSync(`extension/${file}`, 'utf8'), { runScripts: 'outside-only', url: `https://xpand.test/${file}`, virtualConsole: new VirtualConsole() });
   const w = dom.window;
   Object.defineProperty(w.navigator, 'languages', { value: [language] });
+  if (uiLang) w.localStorage.setItem('xpand-lang', uiLang);
   const writes = [];
   w.chrome = { runtime: {}, storage: {
     local: {
@@ -29,7 +30,7 @@ function leftoverChinese(document) {
   const found = [];
   const walker = document.createTreeWalker(document.documentElement, document.defaultView.NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (CJK.test(node.data) && !node.parentElement.closest('textarea, select, #special-follow-binding')) found.push(node.data.trim());
+    if (CJK.test(node.data) && !node.parentElement.closest('textarea, select, #special-follow-binding, #lang-switch')) found.push(node.data.trim());
   }
   for (const element of document.querySelectorAll('[aria-label], [title], [data-title], [placeholder]')) {
     for (const name of ['aria-label', 'title', 'data-title', 'placeholder']) {
@@ -45,10 +46,11 @@ const special = {
   accounts: { demo: { list: { id: '3', name: '我的雷达', mode: 'Public', pinned: false }, members: { a: true }, knownLists: [{ id: '3', name: '我的雷达', mode: 'Public', pinned: false }], manualUnbound: false } }
 };
 
-test('中文浏览器保持中文，弹窗带 slogan 和使命介绍', () => {
-  const { dom, w, $ } = load('popup.html', 'zh-CN', { specialFollowState: special }, ['popup.js']);
+test('弹窗默认中文，英文浏览器也一样，带 slogan、使命介绍和切换英文入口', () => {
+  const { dom, w, $ } = load('popup.html', 'en-US', { specialFollowState: special }, ['popup.js']);
   try {
     assert.equal(w.xpandmaxI18n.lang, 'zh');
+    assert.equal($('lang-switch').textContent, 'English');
     assert.equal(w.document.documentElement.lang, 'zh-CN');
     assert.equal(w.document.querySelector('.tagline').textContent, '在 X 上连接更大的世界');
     assert.match(w.document.querySelector('.mission').textContent, /看清信息流背后的人/);
@@ -61,10 +63,16 @@ test('中文浏览器保持中文，弹窗带 slogan 和使命介绍', () => {
   } finally { dom.window.close(); }
 });
 
-test('非中文浏览器整个弹窗切成英文，动态文字和设置页标题也翻译，用户数据不动', () => {
-  const { dom, w, $ } = load('popup.html', 'en-US', { specialFollowState: special }, ['popup.js']);
+test('点 English 后记住选择；英文弹窗整页切换，动态文字和设置页标题也翻译，用户数据不动', () => {
+  const zh = load('popup.html', 'zh-CN', { specialFollowState: special }, ['popup.js']);
+  try {
+    zh.$('lang-switch').click();
+    assert.equal(zh.w.localStorage.getItem('xpand-lang'), 'en');
+  } finally { zh.dom.window.close(); }
+  const { dom, w, $ } = load('popup.html', 'zh-CN', { specialFollowState: special }, ['popup.js'], 'en');
   try {
     assert.equal(w.xpandmaxI18n.lang, 'en');
+    assert.equal($('lang-switch').textContent, '中文');
     assert.equal(w.document.documentElement.lang, 'en');
     assert.deepEqual(leftoverChinese(w.document), []);
     assert.equal(w.document.querySelector('.tagline').textContent, 'Connect with a bigger world on X');
@@ -85,13 +93,13 @@ test('非中文浏览器整个弹窗切成英文，动态文字和设置页标�
   } finally { dom.window.close(); }
 });
 
-test('关键词设置页同样随语言切换，保存提示用英文复数', () => {
-  const zh = load('filter-options.html', 'zh-TW', {}, ['filter-options.js']);
+test('关键词设置页跟随弹窗选的语言，保存提示用英文复数', () => {
+  const zh = load('filter-options.html', 'en-GB', {}, ['filter-options.js']);
   try {
     assert.equal(zh.w.document.querySelector('h1').textContent, '屏蔽垃圾帖');
     assert.match(zh.$('status').textContent, /尚未开启/);
   } finally { zh.dom.window.close(); }
-  const en = load('filter-options.html', 'en-GB', { contentFilterEnabled: true }, ['filter-options.js']);
+  const en = load('filter-options.html', 'zh-CN', { contentFilterEnabled: true }, ['filter-options.js'], 'en');
   try {
     assert.deepEqual(leftoverChinese(en.w.document), []);
     assert.equal(en.w.document.title, 'Hide spam posts · XPand');

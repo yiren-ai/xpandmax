@@ -382,8 +382,24 @@ button:focus-visible {
   text-align: center;
 }
 .mission p { margin: 0; }
-.mission a {
+.mission .mission-links {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.mission a,
+.lang-switch {
   color: var(--muted);
   text-decoration: none;
 }
-.mission a:hover { text-decoration: underline; }
+.lang-switch {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.mission a:hover,
+.lang-switch:hover { text-decoration: underline; }

@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "XPand",
-  "version": "0.9.8",
-  "description": "Surface hidden X author info under handles: followers, following, join year, website, relationship, Chinese bio & velocity.",
+  "name": "__MSG_extName__",
+  "version": "1.0.0",
+  "description": "__MSG_extDescription__",
+  "default_locale": "zh_CN",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "translation-background.js" },
   "options_page": "translation-options.html",
   "action": {
-    "default_title": "XPand 设置",
+    "default_title": "__MSG_actionTitle__",
     "default_popup": "popup.html"
   },
   "icons": {

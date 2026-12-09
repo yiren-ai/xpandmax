@@ -1,6 +1,6 @@
 {
   "name": "xpandmax",
-  "version": "0.9.8",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
@@ -8,6 +8,7 @@
     "package:store": "python3 scripts/package.py --store",
     "store:configure": "node scripts/cws.mjs configure",
     "store:status": "node scripts/cws.mjs status",
+    "store:assets": "node store/render-listing.mjs",
     "store:submit": "npm run verify:release && node scripts/cws.mjs submit",
     "build:site": "python3 scripts/build_site.py",
     "test:browser": "node scripts/test-browser.mjs",

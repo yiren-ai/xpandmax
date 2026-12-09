@@ -79,8 +79,14 @@
     '读取设置失败，请重新打开': 'Couldn’t load settings. Reopen this page.'
   };
   const ATTRIBUTES = ['aria-label', 'title', 'data-title', 'placeholder'];
-  const preferred = navigator.languages?.[0] || navigator.language || '';
-  const lang = /^zh(-|$)/i.test(preferred) ? 'zh' : 'en';
+  const STORAGE_KEY = 'xpand-lang';
+  const lang = (() => {
+    try { return localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'zh'; } catch { return 'zh'; }
+  })();
+
+  function setLang(next) {
+    try { localStorage.setItem(STORAGE_KEY, next === 'en' ? 'en' : 'zh'); } catch {}
+  }
 
   function lookup(text, vars) {
     if (lang !== 'en' || !Object.hasOwn(EN, text)) return text;
@@ -105,7 +111,7 @@
     }
   }
 
-  globalThis.xpandmaxI18n = { lang, t };
+  globalThis.xpandmaxI18n = { lang, t, setLang };
   if (lang === 'en') {
     document.documentElement.lang = 'en';
     translate(document.documentElement);

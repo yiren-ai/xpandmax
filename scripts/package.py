@@ -7,7 +7,8 @@ import argparse
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
-    "extension/manifest.json", "extension/bridge.js", "extension/content.js",
+    "extension/manifest.json", "extension/_locales/en/messages.json", "extension/_locales/zh_CN/messages.json",
+    "extension/bridge.js", "extension/content.js",
     "extension/velocity.js", "extension/content.css", "extension/translation.js", "README.md", "LICENSE", "PRIVACY.md", "docs/preview.svg",
     "extension/translation-background.js", "extension/translation-options.html", "extension/translation-options.js", "extension/translation-options.css",
     "extension/settings.js", "extension/follow.js", "extension/popup.html", "extension/popup.js", "extension/popup.css",

@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "XPand"
+  },
+  "extDescription": {
+    "message": "Know the people behind your X feed: followers, join year, bio and website under each name, plus post velocity and less noise."
+  },
+  "actionTitle": {
+    "message": "XPand settings"
+  }
+}

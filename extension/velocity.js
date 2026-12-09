@@ -160,11 +160,14 @@
       } catch { return false; }
     });
     if (!profileMatches) return;
+    // Edited posts link the detail timestamp to their edit history instead.
+    const permalink = location.pathname.replace(/\/$/, '');
     const hasPermalink = [...article.querySelectorAll('a[href]')].some(link => {
       if (!link.querySelector('time') || link.closest('article') !== article) return false;
       try {
         const url = new URL(link.getAttribute('href'), location.href);
-        return url.origin === location.origin && url.pathname.replace(/\/$/, '') === location.pathname.replace(/\/$/, '');
+        const target = url.pathname.replace(/\/$/, '');
+        return url.origin === location.origin && (target === permalink || target === `${permalink}/history`);
       } catch { return false; }
     });
     return hasPermalink ? route[2] : undefined;

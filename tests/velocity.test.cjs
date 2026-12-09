@@ -14,6 +14,17 @@ test('UserName author rows retain velocity badges on timelines and detail pages'
     assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 2);
   } finally { t.dom.window.close(); }
 });
+test('edited detail posts link the timestamp to edit history and still show the main velocity badge', async () => {
+  const t = setup(`<article><div data-testid="User-Name"><a href="/demo">Main author</a></div><a href="/demo/status/2/history"><time>1h</time></a></article><article><div data-testid="User-Name"><a href="/other">Other</a></div><a href="/other/status/3/history"><time>1h</time></a></article>`);
+  try {
+    t.w.history.replaceState({}, '', '/demo/status/2');
+    send(t.w, [record('2'), record('3')]);
+    await tick();
+    const badges = t.w.document.querySelectorAll('[data-xfc-velocity]');
+    assert.equal(badges.length, 1);
+    assert.equal(badges[0].closest('article'), t.w.document.querySelector('article'));
+  } finally { t.dom.window.close(); }
+});
 function setup(html = author('1'), saved = {}, late = false) {
   const dom = new JSDOM(html, { url: 'https://x.com/home', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;

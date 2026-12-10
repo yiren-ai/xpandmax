@@ -13,6 +13,14 @@
 发布前确认隐私政策地址可公开访问、联系邮箱正确、注册/身份与付款步骤完成，并按后台实际字段完成隐私申报。准备好 ZIP 或创建草稿不代表已送审，送审不代表已通过或已上架。
 
 
+## 1.0.1 更新提交（修复卡死）
+
+- 上传包：`dist/xpandmax-1.0.1-chrome-web-store.zip`。沿用已有条目 ID `dckjdeemcnjccfbinnmncalmoajleboo`，不要新建插件。
+- 只改渲染调度：新增 `extension/pace.js`。别的脚本反复撤销或改写插件节点时（同时装着旧版 XpandMax、翻译类扩展等），渲染从逐帧降为低频，页面不再卡死。
+- 权限、功能、弹窗、商店文案、截图、审核测试说明均无变化，后台不需要手动改任何字段。
+- 官网版本号在 1.0.1 过审上架后再改。
+
+
 ## 1.0.0 更新提交（更名 XPand）
 
 - 上传包：`dist/xpandmax-1.0.0-chrome-web-store.zip`。沿用已有条目 ID `dckjdeemcnjccfbinnmncalmoajleboo`，不要新建插件。

@@ -18,6 +18,7 @@
   const near = new WeakSet();
   const watched = new WeakSet();
   let scheduled = false;
+  let paced = null;
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(items => {
@@ -28,7 +29,8 @@
     schedule();
   }, { rootMargin: '50% 0px 150% 0px' }) : null;
 
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(render);
@@ -182,6 +184,8 @@
   }, true);
   window.addEventListener('xpandmax:translation', schedule);
   window.addEventListener('xpandmax:power', schedule);
-  new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
+  const mutationObserver = new MutationObserver(() => schedule(true));
+  mutationObserver.observe(document, { childList: true, subtree: true });
+  paced = globalThis.xpandmaxPace?.(render, () => mutationObserver.takeRecords().length > 0) || null;
   schedule();
 })();

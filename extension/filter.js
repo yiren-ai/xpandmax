@@ -13,6 +13,7 @@
   let compiled = rules.compile(rules.DEFAULT_KEYWORDS);
   let allowlist = new Set();
   let scheduled = false;
+  let paced = null;
   const changedSinceLoad = new Set();
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
@@ -39,7 +40,8 @@
     });
   }
 
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (!scheduled) { scheduled = true; requestAnimationFrame(render); }
   }
 
@@ -129,9 +131,10 @@
     if (updated) schedule();
   });
 
-  new MutationObserver(() => {
-    if ((enabled && powered()) || document.querySelector(`[${FILTERED}]`)) schedule();
-  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
+  const watching = () => (enabled && powered()) || Boolean(document.querySelector(`[${FILTERED}]`));
+  const observer = new MutationObserver(() => { if (watching()) schedule(true); });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
+  paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0 && watching()) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);

@@ -21,6 +21,8 @@
   let scheduled = false;
   let preview;
   let previewAnchor;
+  let tip;
+  let tipAnchor;
   let expandedProfile = null;
   let pendingUnfollowConfirm = null;
 
@@ -113,6 +115,43 @@
     previewAnchor?.removeAttribute('aria-describedby');
     previewAnchor = null;
     if (preview) preview.hidden = true;
+  }
+
+  function hideTip() {
+    tipAnchor = null;
+    if (tip) tip.hidden = true;
+  }
+
+  // Header icon buttons get the same dark pill X shows under its own icons.
+  // It lives on <body> like X's layer, so a long label is never clipped by the post.
+  function showTip(anchor) {
+    const text = anchor?.isConnected ? anchor.dataset.xfcTip : '';
+    if (!text || !document.body) return hideTip();
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.setAttribute('data-xfc-tip-layer', '');
+      // The button already carries aria-label; do not announce the hint twice.
+      tip.setAttribute('aria-hidden', 'true');
+    }
+    if (!tip.isConnected) document.body.append(tip);
+    tipAnchor = anchor;
+    setText(tip, text);
+    tip.dataset.xfcTheme = pageTheme();
+    tip.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const margin = 8;
+    const width = tip.offsetWidth;
+    const height = tip.offsetHeight;
+    const left = rect.left + rect.width / 2 - width / 2;
+    tip.style.left = `${Math.max(margin, Math.min(left, innerWidth - width - margin))}px`;
+    const below = rect.bottom + 9;
+    tip.style.top = `${Math.max(margin, below + height <= innerHeight - margin ? below : rect.top - height - 9)}px`;
+  }
+
+  function syncTip(button, text) {
+    if (button.hasAttribute('title')) button.removeAttribute('title');
+    if (button.dataset.xfcTip !== text) button.dataset.xfcTip = text;
+    if (tipAnchor === button) showTip(button);
   }
 
   function showPreview(anchor) {
@@ -873,6 +912,7 @@
       if (previewAnchor.isConnected) showPreview(previewAnchor);
       else hidePreview();
     }
+    if (tipAnchor && !tipAnchor.isConnected) hideTip();
   }
 
   function primaryTweetId(article, header) {
@@ -976,8 +1016,8 @@
         if (button.dataset.xfcDismissState !== status) button.dataset.xfcDismissState = status;
         if (button.disabled !== (status === 'pending')) button.disabled = status === 'pending';
         if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
-        if (button.title !== title) button.title = title;
-        syncIcon(button, 'close', 16);
+        syncTip(button, title);
+        syncIcon(button, 'close', 18.75);
         placeCaretActionButton(button, caret, primaryHeader);
         liveButtons.add(button);
       }
@@ -1030,8 +1070,8 @@
         if (button.dataset.xfcBlockState !== status) button.dataset.xfcBlockState = status;
         if (button.disabled !== (status === 'pending')) button.disabled = status === 'pending';
         if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
-        if (button.title !== title) button.title = title;
-        syncIcon(button, 'block', 16);
+        syncTip(button, title);
+        syncIcon(button, 'block', 18.75);
         placeCaretActionButton(button, caret, primaryHeader);
         liveBlocks.add(button);
       }
@@ -1090,8 +1130,8 @@
         if (button.disabled !== isPending) button.disabled = isPending;
         if (button.getAttribute('aria-pressed') !== String(starred)) button.setAttribute('aria-pressed', String(starred));
         if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
-        if (button.title !== title) button.title = title;
-        syncIcon(button, starred ? 'starFilled' : 'star', context === 'profile' ? 18 : 16);
+        syncTip(button, title);
+        syncIcon(button, starred ? 'starFilled' : 'star', context === 'profile' ? 18 : 18.75);
       };
 
       for (const article of document.querySelectorAll('article')) {
@@ -1231,6 +1271,9 @@
     schedule();
   });
 
+  function tipTarget(event) {
+    return event.target instanceof Element ? event.target.closest('[data-xfc-tip]') : null;
+  }
   function previewTarget(event) {
     const target = event.target instanceof Element ? event.target.closest(`[${BADGE}]`) : null;
     return target?.closest('[data-xfc-inline-profile]') ? null : target;
@@ -1339,21 +1382,34 @@
   document.addEventListener('mouseover', event => {
     const anchor = previewTarget(event);
     if (anchor) showPreview(anchor);
+    const tipped = tipTarget(event);
+    if (tipped && tipped !== tipAnchor) showTip(tipped);
   });
   document.addEventListener('mouseout', event => {
     const anchor = previewTarget(event);
     if (anchor && (!(event.relatedTarget instanceof Node) || !anchor.contains(event.relatedTarget))) hidePreview();
+    const tipped = tipTarget(event);
+    if (tipped && (!(event.relatedTarget instanceof Node) || !tipped.contains(event.relatedTarget))) hideTip();
   });
   document.addEventListener('focusin', event => {
     const anchor = previewTarget(event);
     if (anchor) showPreview(anchor);
+    // Keyboard focus only: a mouse click also focuses the button and must not pin the hint.
+    const tipped = tipTarget(event);
+    let keyboard = false;
+    try { keyboard = Boolean(tipped?.matches(':focus-visible')); } catch { /* older engines */ }
+    if (keyboard) showTip(tipped);
   });
-  document.addEventListener('focusout', event => { if (previewTarget(event)) hidePreview(); });
+  document.addEventListener('focusout', event => {
+    if (previewTarget(event)) hidePreview();
+    if (tipTarget(event)) hideTip();
+  });
+  document.addEventListener('pointerdown', hideTip, true);
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); expandedProfile = null; schedule(); }
+    if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); hideTip(); expandedProfile = null; schedule(); }
   });
-  window.addEventListener('scroll', () => { hidePreview(); schedule(); }, true);
-  window.addEventListener('resize', hidePreview);
+  window.addEventListener('scroll', () => { hidePreview(); hideTip(); schedule(); }, true);
+  window.addEventListener('resize', () => { hidePreview(); hideTip(); });
 
   // 监听路由、列表追加、虚拟列表复用和名字变化。自身标签变化不会重复写入。
   new MutationObserver(mutations => {

@@ -141,6 +141,25 @@ try {
     assert.equal(await page.locator('#tweet-followed [data-xfc-block]').count(), 1);
     await page.locator('#tab-foryou').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-xfc-not-interested]').length === 1);
+    // Header icons share the footprint of X's own (one text line tall) and use an X-style hint instead of the native title.
+    for (const selector of ['[data-xfc-not-interested]', '#tweet-followed [data-xfc-block]']) {
+      const button = page.locator(selector);
+      const box = await button.boundingBox();
+      assert.deepEqual([box.width, box.height], [18.75, 20]);
+      assert.equal(await button.getAttribute('title'), null);
+      const hint = await button.getAttribute('data-xfc-tip');
+      assert.ok(hint);
+      await button.hover();
+      await page.waitForFunction(text => {
+        const layer = document.querySelector('[data-xfc-tip-layer]');
+        return layer && !layer.hidden && layer.textContent === text;
+      }, hint);
+      const [tipBox, vw] = [await page.locator('[data-xfc-tip-layer]').boundingBox(), page.viewportSize().width];
+      assert.ok(tipBox.y >= box.y + box.height && tipBox.x >= 0 && tipBox.x + tipBox.width <= vw);
+      await page.mouse.move(5, 5);
+      await page.waitForFunction(() => document.querySelector('[data-xfc-tip-layer]').hidden);
+    }
+    check('header-icon-hint', 'Not-interested and block buttons are 18.75x20, drop the native title and show an on-screen hint on hover');
     assert.match(await page.locator('[data-xfc-inline-profile]').first().innerText(), /12\.3万.*180\s+关注.*2014年.*Singapore.*关注了你/s);
     assert.equal(await page.locator('[data-xfc-website]').first().getAttribute('href'), 'https://xpandmax.com/');
     await page.locator('[data-xfc-inline-profile]').first().locator('[data-xfc-toggle]').first().click();

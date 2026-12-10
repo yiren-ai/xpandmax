@@ -459,22 +459,38 @@
   align-items: center !important;
   justify-content: center !important;
   flex: 0 0 auto !important;
-  width: 30px !important;
-  height: 30px !important;
+  /* Same footprint as X's own header icons (Grok, caret): the box is one text
+     line tall so it cannot stretch the name row; the hover circle is drawn by
+     ::before outside the box, like X does. */
+  position: relative !important;
+  isolation: isolate !important;
+  width: 18.75px !important;
+  height: 20px !important;
   padding: 0 !important;
-  margin: 0 2px 0 0 !important;
+  margin: 0 8px 0 0 !important;
   border: 0 !important;
   border-radius: 9999px !important;
   background: transparent !important;
   color: #536471 !important;
   cursor: pointer !important;
-  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease !important;
+  transition: color 140ms ease, opacity 140ms ease !important;
+}
+[data-xfc-not-interested]::before,
+[data-xfc-block]::before,
+[data-xfc-special-follow]::before {
+  content: "" !important;
+  position: absolute !important;
+  z-index: -1 !important;
+  inset: -7.375px -8px !important;
+  border-radius: 9999px !important;
+  background: transparent !important;
+  transition: background-color 140ms ease !important;
 }
 [data-xfc-not-interested][data-xfc-push-right="true"],
 [data-xfc-block][data-xfc-push-right="true"],
 [data-xfc-special-follow][data-xfc-push-right="true"] {
   margin-inline-start: auto !important;
-  margin-inline-end: 4px !important;
+  margin-inline-end: 8px !important;
 }
 [data-xfc-not-interested][data-xfc-theme="dark"],
 [data-xfc-block][data-xfc-theme="dark"],
@@ -485,16 +501,26 @@
 [data-xfc-not-interested]:focus-visible:not(:disabled),
 [data-xfc-block]:hover:not(:disabled),
 [data-xfc-block]:focus-visible:not(:disabled) {
-  background: rgba(244, 33, 46, .1) !important;
   color: #f4212e !important;
   outline: none !important;
+}
+[data-xfc-not-interested]:hover:not(:disabled)::before,
+[data-xfc-not-interested]:focus-visible:not(:disabled)::before,
+[data-xfc-block]:hover:not(:disabled)::before,
+[data-xfc-block]:focus-visible:not(:disabled)::before {
+  background: rgba(244, 33, 46, .1) !important;
 }
 [data-xfc-not-interested][data-xfc-theme="dark"]:hover:not(:disabled),
 [data-xfc-not-interested][data-xfc-theme="dark"]:focus-visible:not(:disabled),
 [data-xfc-block][data-xfc-theme="dark"]:hover:not(:disabled),
 [data-xfc-block][data-xfc-theme="dark"]:focus-visible:not(:disabled) {
-  background: rgba(248, 113, 113, .16) !important;
   color: #f87171 !important;
+}
+[data-xfc-not-interested][data-xfc-theme="dark"]:hover:not(:disabled)::before,
+[data-xfc-not-interested][data-xfc-theme="dark"]:focus-visible:not(:disabled)::before,
+[data-xfc-block][data-xfc-theme="dark"]:hover:not(:disabled)::before,
+[data-xfc-block][data-xfc-theme="dark"]:focus-visible:not(:disabled)::before {
+  background: rgba(248, 113, 113, .16) !important;
 }
 [data-xfc-not-interested]:disabled,
 [data-xfc-block]:disabled,
@@ -646,6 +672,12 @@
   display: inline-block !important;
   flex: 0 0 auto !important;
   opacity: .78 !important;
+}
+/* Header buttons sit next to X's own icons (Grok, caret), which render at full strength. */
+[data-xfc-not-interested] [data-xfc-icon],
+[data-xfc-block] [data-xfc-icon],
+[data-xfc-special-follow] [data-xfc-icon] {
+  opacity: 1 !important;
 }
 [data-xfc-expanded] {
   margin-top: 9px !important;
@@ -833,6 +865,28 @@
   pointer-events: none !important;
 }
 [data-xfc-preview][hidden] { display: none !important; }
+/* Icon tooltip. Mirrors X's own one (Grok, caret): dark pill centred under the icon. */
+[data-xfc-tip-layer] {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  box-sizing: border-box !important;
+  max-width: calc(100vw - 16px) !important;
+  margin: 0 !important;
+  padding: 4px 8px !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  background: rgba(0, 0, 0, .8) !important;
+  color: #fff !important;
+  font: 400 11px/12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  pointer-events: none !important;
+  animation: xfc-tip-in 120ms ease 300ms both !important;
+}
+[data-xfc-tip-layer][hidden] { display: none !important; }
+[data-xfc-tip-layer][data-xfc-theme="dark"] { background: rgba(70, 70, 70, .9) !important; }
+@keyframes xfc-tip-in { from { opacity: 0; } to { opacity: 1; } }
 [data-xfc-preview][data-xfc-theme="dark"] {
   background: #16181c !important;
   border-color: #333639 !important;
@@ -982,14 +1036,20 @@
 [data-xfc-article-retry][hidden] { display: none !important; }
 [data-xfc-special-follow]:hover:not(:disabled),
 [data-xfc-special-follow]:focus-visible:not(:disabled) {
-  background: rgba(245, 158, 11, .12) !important;
   color: #d97706 !important;
   outline: none !important;
 }
+[data-xfc-special-follow]:hover:not(:disabled)::before,
+[data-xfc-special-follow]:focus-visible:not(:disabled)::before {
+  background: rgba(245, 158, 11, .12) !important;
+}
 [data-xfc-special-follow][data-xfc-theme="dark"]:hover:not(:disabled),
 [data-xfc-special-follow][data-xfc-theme="dark"]:focus-visible:not(:disabled) {
-  background: rgba(251, 191, 36, .16) !important;
   color: #f59e0b !important;
+}
+[data-xfc-special-follow][data-xfc-theme="dark"]:hover:not(:disabled)::before,
+[data-xfc-special-follow][data-xfc-theme="dark"]:focus-visible:not(:disabled)::before {
+  background: rgba(251, 191, 36, .16) !important;
 }
 [data-xfc-special-follow][data-xfc-starred="true"] {
   color: #d97706 !important;
@@ -1010,6 +1070,7 @@
   border: 1px solid rgb(207, 217, 222) !important;
   border-radius: 9999px !important;
 }
+[data-xfc-special-follow][data-xfc-context="profile"]::before { inset: -1px !important; }
 [data-xfc-special-follow][data-xfc-context="profile"][data-xfc-theme="dark"] {
   border-color: rgb(83, 100, 113) !important;
 }

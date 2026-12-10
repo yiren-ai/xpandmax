@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>简介翻译 · XpandMax</title>
+  <title>简介翻译 · XPand</title>
   <link rel="stylesheet" href="translation-options.css">
   <script src="translation-options.js" defer></script>
 </head>
 <body>
   <main>
-    <p class="brand">XpandMax</p>
+    <p class="brand">XPand</p>
     <h1>简介翻译</h1>
     <p>浏览器的本地翻译能力可能不同。如果无法启用，可以选择免 Key 在线翻译，或接入自己的翻译 API。</p>
     <form id="translation-form">
@@ -22,10 +22,10 @@
           <option value="anthropic">自定义 API（Anthropic Messages）</option>
           <option value="gemini">自定义 API（Gemini 原生）</option>
         </select>
-        <p id="local-note">简介在本机处理，需要浏览器支持语言检测和中文翻译模型。保存此选项会清除已存的 API 配置。</p>
-        <p id="google-note" class="notice" hidden>无需填写 Key。开启后，待翻译的简介会发送给 Google。此入口并非有正式服务保障的 Google Cloud API，可能限流或失效，不保证长期免费。保存此选项会清除已存的自定义 API 配置。</p>
+        <p id="local-note">简介和长文在本机处理，需要浏览器支持语言检测和中文翻译模型。保存此选项会清除已存的 API 配置。</p>
+        <p id="google-note" class="notice" hidden>无需填写 Key。简介和你点击翻译的长文段落会发送给 translate.google.com。升级后若仅授权了旧站点，扩展会暂用旧地址；旧地址不可用时，请重新保存并授权新站点。此入口并非有正式服务保障的 Google Cloud API，可能限流或失效，不保证长期免费。保存此选项会清除已存的自定义 API 配置。</p>
         <div id="custom-fields" hidden>
-          <p class="notice">开启后，待翻译的简介会发送给你填写的服务商。服务商可能收费，请先了解其价格和隐私政策。配置仅保存在此浏览器，不会云端同步。</p>
+          <p class="notice">开启后，待翻译的简介和你点击翻译的长文段落会发送给你填写的服务商。长文按段请求，服务商可能收费，请先了解其价格和隐私政策。配置仅保存在此浏览器，不会云端同步。</p>
           <label for="endpoint">接口地址</label>
           <input id="endpoint" type="url" placeholder="https://api.example.com" autocomplete="off" spellcheck="false">
           <small id="endpoint-hint">填写完整的 HTTPS Chat Completions 地址，包含路径。并非所有 API 都兼容此协议。</small>

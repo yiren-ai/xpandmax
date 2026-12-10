@@ -3,38 +3,198 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XpandMax</title>
+  <title>XPand</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="i18n.js" defer></script>
+  <script src="filter-rules.js" defer></script>
   <script src="popup.js" defer></script>
 </head>
 <body>
-  <h1>XpandMax</h1>
-  <label class="setting">
-    <span><strong>隐藏通知未读数字</strong><small>隐藏左侧「通知」图标上的数字角标</small></span>
-    <input id="hide-notification-count" type="checkbox" role="switch" checked disabled>
-  </label>
-  <fieldset>
-    <legend>沉浸式浏览</legend>
-    <label class="setting">
-      <span><strong>隐藏左侧导航</strong><small>收起主页、通知等入口，可随时从插件恢复</small></span>
-      <input id="hide-left-sidebar" type="checkbox" role="switch" disabled>
-    </label>
-    <label class="setting">
-      <span><strong>隐藏右侧栏</strong><small>隐藏搜索框、推荐内容和底部链接</small></span>
-      <input id="hide-sidebar-recommendations" type="checkbox" role="switch" checked disabled>
-    </label>
-  </fieldset>
-  <fieldset>
-    <legend>帖子流速</legend>
-    <label class="setting"><span><strong>显示流速徽章</strong><small>发布以来平均浏览量，不是最近一小时增量</small></span><input id="show-tweet-velocity" type="checkbox" role="switch" checked disabled></label>
+  <header class="header">
+    <button id="back" class="back" type="button" aria-label="返回">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <svg class="brand-mark" viewBox="0 0 48 48" width="28" height="28" aria-hidden="true">
+      <rect class="mark-bg" width="48" height="48" rx="13" fill="#14161b"/>
+      <path d="M32.58 24.39A11 11 0 1 1 23.66 15.47" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="35.19" cy="12.86" r="4.6" fill="#ffc933"/>
+    </svg>
+    <div class="brand-text">
+      <h1 id="title">XPand</h1>
+      <p class="tagline">在 X 上连接更大的世界</p>
+    </div>
+    <span id="off-tag" class="off-tag" hidden>未开启</span>
+    <p id="status" role="status" aria-live="polite"></p>
+    <input id="extension-enabled" class="master" type="checkbox" role="switch" aria-label="总开关" checked disabled>
+  </header>
+
+  <main id="home">
+    <p id="paused" class="paused" hidden>已停用，X 页面恢复原样</p>
+    <h2 class="section-title">信息增强</h2>
+    <section class="group">
+      <div class="row">
+        <button class="row-main" type="button" aria-controls="author-settings" aria-expanded="false">
+          <span class="row-text">
+            <span class="name">作者背景</span>
+            <span class="desc">名字下显示粉丝、账龄和关系</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="show-author-profile" type="checkbox" role="switch" aria-label="作者背景" checked disabled>
+      </div>
+      <div class="row">
+        <button id="velocity-threshold-toggle" class="row-main" type="button" aria-controls="velocity-advanced" aria-expanded="false">
+          <span class="row-text">
+            <span class="name">帖子流速</span>
+            <span class="desc">显示每小时浏览量，热帖变色</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="show-tweet-velocity" type="checkbox" role="switch" aria-label="帖子流速" checked disabled>
+      </div>
+      <div class="row">
+        <button class="row-main" type="button" aria-controls="special-settings" aria-expanded="false">
+          <span class="row-text">
+            <span class="name">特别关注<span id="special-follow-dot" class="dot" title="列表需要处理" hidden></span></span>
+            <span class="desc">给重点的人加星，帖子高亮</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="show-special-follow" type="checkbox" role="switch" aria-label="特别关注" checked disabled>
+      </div>
+    </section>
+
+    <h2 class="section-title">减少打扰</h2>
+    <section class="group">
+      <div class="row">
+        <label class="row-main" for="show-not-interested">
+          <span class="row-text">
+            <span class="name">一键不感兴趣</span>
+            <span class="desc">推荐帖右上角加一个 ×</span>
+          </span>
+        </label>
+        <input id="show-not-interested" type="checkbox" role="switch" checked disabled>
+      </div>
+      <div class="row">
+        <label class="row-main" for="hide-notification-count">
+          <span class="row-text">
+            <span class="name">隐藏未读数字</span>
+            <span class="desc">通知和私信不显示未读数</span>
+          </span>
+        </label>
+        <input id="hide-notification-count" type="checkbox" role="switch" checked disabled>
+      </div>
+      <div class="row">
+        <button class="row-main" type="button" aria-controls="filter-settings" aria-expanded="false">
+          <span class="row-text">
+            <span class="name">屏蔽垃圾帖</span>
+            <span class="desc">色情、赌博等引流帖直接不显示</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="content-filter" type="checkbox" role="switch" aria-label="屏蔽垃圾帖" disabled>
+      </div>
+    </section>
+
+    <footer class="mission">
+      <p>看清信息流背后的人，少被噪音打扰。</p>
+      <p class="mission-links">
+        <a href="https://xpandmax.com/" target="_blank" rel="noopener">官网</a>
+        <span aria-hidden="true">·</span>
+        <button id="lang-switch" class="lang-switch" type="button" lang="en">English</button>
+      </p>
+    </footer>
+  </main>
+
+  <section id="author-settings" class="page" data-title="作者背景" data-switch="show-author-profile" hidden>
+    <p class="intro">名字下显示粉丝、关注、账龄、关系和官网，点一下看完整档案。</p>
+    <div class="group">
+      <div class="item setting-sub">
+        <label for="show-author-bio" class="item-text">
+          <span class="name">显示简介</span>
+          <span class="desc">关掉后只留一行数据，展开档案仍能看</span>
+        </label>
+        <input id="show-author-bio" type="checkbox" role="switch" checked disabled>
+      </div>
+      <a class="item item-link" href="translation-options.html" target="_blank" rel="noopener">
+        <span class="item-text">
+          <span class="name">简介翻译</span>
+          <span class="desc">外文简介翻成中文的方式</span>
+        </span>
+        <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </div>
+  </section>
+
+  <section id="velocity-advanced" class="page" data-title="帖子流速" data-switch="show-tweet-velocity" hidden>
+    <p class="intro">作者名旁显示每小时浏览量，达到门槛就变色；也会标出小号破圈和高收藏。</p>
     <form id="velocity-thresholds">
-      <label>上升（浏览/小时）<input id="velocity-rising" type="number" min="0.01" step="any" value="1000" required></label>
-      <label>爆款（浏览/小时）<input id="velocity-viral" type="number" min="0.01" step="any" value="10000" required></label>
-      <button type="submit">保存阈值</button>
-      <small>爆款阈值须大于上升阈值</small>
+      <div class="group">
+        <label class="item field-row" data-tier="rising">
+          <span class="item-text">
+            <span class="name"><i class="swatch"></i>变蓝</span>
+            <span class="desc">每小时浏览达到</span>
+          </span>
+          <span class="field">
+            <input id="velocity-rising" type="number" min="0.01" step="any" value="1000" required>
+            <span class="field-unit">/小时</span>
+          </span>
+        </label>
+        <label class="item field-row" data-tier="viral">
+          <span class="item-text">
+            <span class="name"><i class="swatch"></i>变橙</span>
+            <span class="desc">要比蓝色的数大</span>
+          </span>
+          <span class="field">
+            <input id="velocity-viral" type="number" min="0.01" step="any" value="10000" required>
+            <span class="field-unit">/小时</span>
+          </span>
+        </label>
+      </div>
+      <button class="primary" type="submit">保存</button>
     </form>
-  </fieldset>
-  <p id="status" role="status" aria-live="polite">正在读取设置…</p>
-  <p><a href="translation-options.html" target="_blank" rel="noopener">简介翻译设置</a></p>
+  </section>
+
+  <section id="special-settings" class="page" data-title="特别关注" data-switch="show-special-follow" hidden>
+    <p class="intro">给重点的人加星，存进你的 X 私密列表，他们的帖子在信息流里高亮。</p>
+    <div class="group">
+      <div id="special-follow-panel" class="list-block is-empty">
+        <div class="item">
+          <span class="item-text">
+            <span class="name">存入列表</span>
+          </span>
+          <span class="list-picker">
+            <span id="special-follow-binding">未绑定</span>
+            <span id="special-follow-meta" hidden></span>
+            <svg class="chevron select-caret" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><path d="M3.5 5.25L7 8.75L10.5 5.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <select id="special-follow-select" aria-label="选择列表" hidden></select>
+          </span>
+          <a id="special-follow-open" class="item-action" href="https://x.com/i/lists/create" target="_blank" rel="noopener">新建</a>
+        </div>
+        <p id="special-follow-note" class="item-note" hidden></p>
+      </div>
+      <div class="item">
+        <label for="auto-switch-special-follow" class="item-text">
+          <span class="name">打开首页先看特别关注</span>
+          <span class="desc">进 x.com 首页自动切到这个 Tab</span>
+        </label>
+        <input id="auto-switch-special-follow" type="checkbox" role="switch" disabled>
+      </div>
+    </div>
+  </section>
+
+  <section id="filter-settings" class="page" data-title="屏蔽垃圾帖" data-switch="content-filter" hidden>
+    <p class="intro">正文或简介含关键词的帖子，直接从信息流里去掉；只在你的浏览器里隐藏，不会在 X 上拉黑对方。已关注、白名单和你自己的帖子不受影响。</p>
+    <div class="group">
+      <a id="filter-options-link" class="item item-link" href="filter-options.html" target="_blank" rel="noopener">
+        <span class="item-text">
+          <span class="name">关键词与白名单</span>
+          <span class="desc">增删关键词，放行误伤的账号</span>
+        </span>
+        <span class="value" id="filter-keyword-count">关键词</span>
+        <svg class="chevron" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><path d="M5.25 3.5L8.75 7L5.25 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </div>
+  </section>
 </body>
 </html>

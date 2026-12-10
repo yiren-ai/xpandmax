@@ -1,19 +1,47 @@
-XpandMax — Get to know people on X without opening their profiles.
+Name: XPand
 
-See follower counts and bios right below author names as you browse posts and replies. Find someone interesting? Follow them on the spot.
+Short description (same as _locales/en extDescription):
+Know the people behind your X feed: followers, join year, bio and website under each name, plus post velocity and less noise.
 
-Features:
+Detailed description:
+XPand · Connect with a bigger world on X
 
-• Profiles at a glance: See follower counts and short bios. Click to expand the full bio and location.
-• Chinese translations: Translate bios into Chinese and switch back to the original text anytime. Uses browser models by default. Optionally choose Google no-key translation or configure a Chat Completions, Anthropic Messages, or Gemini generateContent API. Google uses an unofficial endpoint that may be limited or discontinued; ongoing free access is not guaranteed. Custom providers may charge fees.
-• Quick follow: Follow authors directly from posts.
-• Hide notification counts: Hide the unread number on the notification icon. This is on by default and can be changed in settings.
-• Immersive browsing: Independently hide the left navigation or right sidebar. These layout preferences and the notification-count preference are stored only on this device; account profiles and follow states are not persisted.
+Know the people behind your feed. Skip the noise.
 
-Works across feeds, post details, replies, quote posts, search results, and account lists.
+MORE CONTEXT
+• Author info: followers, following, join year, location and how you’re connected (mutual, follows you), plus a one-line bio and website, right under each name. Click to open the full profile: exact counts, join date and account age, affiliation, category and pinned post. New accounts and accounts X labels as parody are marked.
+• Post velocity: views per hour next to the author, in louder colors as a post heats up. You set the thresholds. Small accounts with outsized reach get a “Breakout Nx” badge; posts whose bookmarks reach half their likes get “Saved a lot”.
+• Special Follow: tap the star on a post to add that person to your own private X list. Their posts are highlighted in your feed. Pin the list and it becomes a tab on Home that shows only them; you can also have Home open on it.
 
-Refresh X after installation to get started. No extra account needed. Profile data is processed in your browser and is not sent to the developer. Optional Google or custom API translation sends bio text to your chosen provider after you configure it and grant host access. API settings, including the key, stay in this browser without cloud sync.
+LESS NOISE
+• One-click Not interested: an × on For You posts from accounts you don’t follow. One tap sends X’s own “Not interested in this post”.
+• Hide unread counts: no unread badges on notifications, messages or the tab title. Nothing is marked as read.
+• Hide spam posts (off by default): posts whose text or author bio contains a keyword are removed from your feed. The default list only covers obvious porn and gambling bait. Edit it as you like, and allowlist any account hidden by mistake. Accounts you follow, your allowlist and your own posts are never hidden. Hiding happens only in your browser; nobody is blocked or muted on X.
+
+HANDY EXTRAS
+• Follow, unfollow and block from the post: a follow button next to Like for authors you don’t follow, a two-step unfollow for those you do, and a block button that opens X’s own confirmation. Nothing happens until you click.
+• Copy as Markdown: a new item under “Copy link” in the share menu copies the author, time, full text, media links and post URL.
+• For Chinese readers: foreign-language bios and long-form articles can be translated into Chinese, using Chrome’s built-in translator, Google’s no-key endpoint, or your own Chat Completions, Anthropic Messages or Gemini generateContent API. The Google endpoint is unofficial and may be rate-limited or stop working; your own provider may charge.
+
+PRIVACY
+No sign-up and no API key. XPand only uses data X already sends to your page and processes it in the current tab. No extra account lookups, no analytics, nothing sent to the developer. Only if you turn on online translation are bios, and the article paragraphs you choose to translate, sent to the provider you picked.
+
+GETTING STARTED
+Install, refresh X and browse as usual. Every feature has its own switch in the XPand popup, grouped into More context and Less noise; rows with an arrow open more settings. The switch at the top right turns everything off at once and leaves X as it was. The popup opens in Chinese; click “English” at the bottom to switch. Labels on X follow X’s own display language.
+
+Formerly “XpandMax”.
 
 Website: https://xpandmax.com
 
 Independently developed. Not affiliated with X.
+
+Notes for reviewers (English):
+Sign in to x.com with your own X account, install the extension and refresh. No separate account or API key is needed. If X is set to English, labels on the page are in English. The toolbar popup opens in Chinese; click “English” at the bottom of the popup to switch.
+1. Author info: under author names on Home and in replies, two short lines show followers, following, join year, location, relationship, bio and website. Click to expand the full profile; click again or press Esc to collapse. Quoted posts show a single compact line.
+2. Post velocity: “N/hr” appears next to the author. Qualifying posts also show “Breakout Nx” or “Saved a lot”.
+3. Special Follow: click the star at the top right of a post and choose or create a private list when prompted. That author’s posts are highlighted and tagged “Special”.
+4. Follow, unfollow, block: authors you don’t follow have a follow button next to Like; unfollowing takes two clicks; block opens X’s native confirmation. All run only after a click.
+5. Not interested: on For You, posts from accounts you don’t follow (not ads) show an × at the top right; clicking it triggers X’s native “Not interested”. It is not shown on Following or on post detail pages.
+6. Copy as Markdown: open any post’s share menu; “Copy as Markdown” sits under “Copy link”. Clicking it copies the author, time, text and post link.
+7. Popup: click the XPand toolbar icon. The switch at the top right is a master switch: turning it off removes everything XPand adds to X and brings unread counts back, and the settings below are greyed out; turning it on restores them. It has two groups: More context (Author info, Post velocity, Special Follow) and Less noise (One-click Not interested, Hide unread counts, Hide spam posts). Each switch takes effect on X immediately and persists after reload. Rows with an arrow open details: Show bio and Bio translation under Author info, thresholds under Post velocity, list choice and “Open Home on Special Follow” under Special Follow.
+8. Hide spam posts: off by default. Turn it on, open the row, then “Keywords & allowlist”. Add a common word and save; matching posts disappear. Add that account to the allowlist and save; its posts come back.

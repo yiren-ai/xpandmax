@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "XpandMax",
-  "version": "0.9.6",
-  "description": "See follower counts and Chinese bios on X. Local translation by default; optional no-key Google or custom API.",
+  "name": "__MSG_extName__",
+  "version": "1.0.0",
+  "description": "__MSG_extDescription__",
+  "default_locale": "zh_CN",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "translation-background.js" },
   "options_page": "translation-options.html",
   "action": {
-    "default_title": "XpandMax 设置",
+    "default_title": "__MSG_actionTitle__",
     "default_popup": "popup.html"
   },
   "icons": {
@@ -36,11 +37,18 @@
         "https://twitter.com/*"
       ],
       "js": [
+        "page-i18n.js",
         "settings.js",
         "follow.js",
+        "not-interested.js",
+        "special-follow.js",
         "translation.js",
+        "article.js",
         "content.js",
-        "velocity.js"
+        "velocity.js",
+        "share.js",
+        "filter-rules.js",
+        "filter.js"
       ],
       "css": [
         "content.css"

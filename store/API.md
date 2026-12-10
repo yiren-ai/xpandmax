@@ -41,7 +41,7 @@ npm run store:submit -- --replace-pending
 
 脚本会校验包版本、等待上传处理完成、提交审核并读回版本状态。重复运行同一已提交版本不会重复上传；已发布版本不再提交。回执位于 `artifacts/cws-releases/`，不包含访问令牌或密钥。
 
-若 Google 要求补全隐私声明、权限理由、商店描述或截图，需在开发者后台完成。v2 API 目前提供包上传、状态查询、提交审核、取消提交和发布比例接口，没有商店文案或截图编辑接口；本项目的对应材料在 `store/listing-zh-CN.txt` 和 `store/screenshot-*.jpg`。
+若 Google 要求补全隐私声明、权限理由、商店描述或截图，需在开发者后台完成。v2 API 目前提供包上传、状态查询、提交审核、取消提交和发布比例接口，没有商店文案或截图编辑接口；本项目的对应材料在 `store/listing-zh-CN.txt`、`store/listing-description-en.txt`、`store/screenshots/` 和 `store/promo/`。
 
 官方文档：
 - https://developer.chrome.com/docs/webstore/service-accounts

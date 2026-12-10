@@ -1,12 +1,27 @@
 (() => {
   'use strict';
+  const i18n = globalThis.xpandmaxPageI18n || {
+    english: () => false,
+    t: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(vars, key) ? String(vars[key]) : match)),
+    locale: () => 'zh-CN'
+  };
+  const tr = i18n.t;
   const CHANNEL = 'x-follower-count-v1';
   const AUTHOR = '[data-testid="User-Name"], [data-testid="UserName"]';
   const TTL = 30 * 60 * 1000;
+  const BREAKOUT_MIN_VIEWS = 10000;
+  const BREAKOUT_MAX_FOLLOWERS = 50000;
+  const BREAKOUT_MIN_RATIO = 10;
+  const SAVED_MIN_LIKES = 20;
+  const SAVED_MIN_BOOKMARKS = 20;
+  const SAVED_MIN_RATIO = 0.5;
+  const RESERVED_HANDLES = new Set(['home', 'explore', 'notifications', 'messages', 'i', 'search', 'settings', 'compose', 'tos', 'privacy']);
   const defaults = { showTweetVelocity: true, velocityRisingThreshold: 1000, velocityViralThreshold: 10000 };
   let settings = { ...defaults };
+  const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
   const changed = new Set();
   const tweets = new Map();
+  const followersByHandle = new Map();
   let scheduled = false;
   const validThresholds = value => Number.isFinite(value.velocityRisingThreshold)
     && value.velocityRisingThreshold > 0 && Number.isFinite(value.velocityViralThreshold)
@@ -35,10 +50,74 @@
     });
   }
   const number = value => value.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
-  function description(record, rate) {
-    const metric = (label, key) => `${label}：${record[key] === undefined ? '—' : number(record[key])}`;
+  function compactRate(rate) {
+    if (i18n.english()) return i18n.compact(rate);
+    // Round before choosing a unit so values near a boundary stay readable.
+    const rounded = Math.round(rate);
+    const unit = rounded >= 1e8 ? 1e8 : rounded >= 1e4 ? 1e4 : 1;
+    return (rounded / unit).toLocaleString('zh-CN', { maximumFractionDigits: unit === 1 ? 0 : 1 })
+      + (unit === 1e8 ? '亿' : unit === 1e4 ? '万' : '');
+  }
+  function pageTheme() {
+    const rgb = getComputedStyle(document.body || document.documentElement).backgroundColor.match(/\d+/g);
+    if (!rgb || rgb.length < 3) return 'light';
+    return (Number(rgb[0]) * 299 + Number(rgb[1]) * 587 + Number(rgb[2]) * 114) / 1000 < 128 ? 'dark' : 'light';
+  }
+  function authorHandleFromNode(author) {
+    for (const link of author.querySelectorAll('a[href]')) {
+      try {
+        const url = new URL(link.getAttribute('href'), location.href);
+        if (url.origin !== location.origin) continue;
+        const match = url.pathname.match(/^\/([a-zA-Z0-9_]{1,15})(?:\/status\/\d+)?\/?$/);
+        if (match && !RESERVED_HANDLES.has(match[1].toLowerCase())) return match[1].toLowerCase();
+      } catch { /* ignore invalid href */ }
+    }
+    const textMatch = author.textContent?.match(/@([a-zA-Z0-9_]{1,15})\b/);
+    return textMatch ? textMatch[1].toLowerCase() : undefined;
+  }
+  function resolveFollowers(record, author, now) {
+    if (Number.isSafeInteger(record.authorFollowers) && record.authorFollowers >= 0) return record.authorFollowers;
+    const handle = record.authorHandle || authorHandleFromNode(author);
+    if (!handle) return undefined;
+    const cached = followersByHandle.get(handle);
+    if (cached && now - cached.at < TTL) return cached.count;
+    return undefined;
+  }
+  function buildSignals(record, followers) {
+    const signals = [];
+    if (Number.isSafeInteger(followers) && followers > 0 && followers <= BREAKOUT_MAX_FOLLOWERS
+      && record.views >= BREAKOUT_MIN_VIEWS) {
+      const ratio = record.views / followers;
+      if (ratio >= BREAKOUT_MIN_RATIO) {
+        signals.push({
+          kind: 'breakout',
+          text: tr('破圈 {n}x', { n: Math.round(ratio) }),
+          title: tr('小号破圈：{views} 浏览 ÷ {followers} 粉丝 = {ratio}x', {
+            views: number(record.views), followers: number(followers), ratio: ratio.toFixed(1)
+          })
+        });
+      }
+    }
+    if (record.likes !== undefined && record.bookmarks !== undefined
+      && record.likes >= SAVED_MIN_LIKES && record.bookmarks >= SAVED_MIN_BOOKMARKS) {
+      const saveRatio = record.bookmarks / record.likes;
+      if (saveRatio >= SAVED_MIN_RATIO) {
+        const savePct = Math.round(saveRatio * 100);
+        signals.push({
+          kind: 'saved',
+          text: tr('高收藏'),
+          title: tr('高收藏：收藏 {bookmarks} / 点赞 {likes}（{pct}%）', {
+            bookmarks: number(record.bookmarks), likes: number(record.likes), pct: savePct
+          })
+        });
+      }
+    }
+    return signals;
+  }
+  function description(record, rate, followers) {
+    const metric = (label, key) => tr('{label}：{value}', { label: tr(label), value: record[key] === undefined ? '—' : number(record[key]) });
     const complete = ['likes', 'reposts', 'replies', 'bookmarks'].every(key => record[key] !== undefined);
-    let score = '—（互动字段不完整）';
+    let score = tr('—（互动字段不完整）');
     if (complete) {
       const ratio = (a, b) => b > 0 ? a / b : 0;
       const clamp = value => Math.min(1, Math.max(0, value));
@@ -47,8 +126,16 @@
         + 20 * clamp(ratio(record.reposts, record.likes) / 0.5)
         + 15 * clamp(ratio(record.bookmarks, record.likes) / 0.3)).toFixed(1) + '/100';
     }
-    return [metric('浏览', 'views'), metric('点赞', 'likes'), metric('转发', 'reposts'), metric('回复', 'replies'), metric('收藏', 'bookmarks'),
-      `流速：${number(rate)}/小时（发布以来平均，最短按 6 分钟）`, `爆帖指数：${score}`, `发布时间：${new Date(record.createdAt).toLocaleString('zh-CN')}`].join('\n');
+    const lines = [metric('浏览', 'views'), metric('点赞', 'likes'), metric('转发', 'reposts'), metric('回复', 'replies'), metric('收藏', 'bookmarks'),
+      tr('流速：{rate}/小时（发布以来平均，最短按 6 分钟）', { rate: number(rate) }), tr('爆帖指数：{score}', { score })];
+    if (Number.isSafeInteger(followers) && followers > 0) {
+      lines.push(tr('破圈倍数：{ratio}x（{followers} 粉丝）', { ratio: (record.views / followers).toFixed(1), followers: number(followers) }));
+    }
+    if (record.likes > 0 && record.bookmarks !== undefined) {
+      lines.push(tr('收藏/点赞：{pct}%', { pct: Math.round((record.bookmarks / record.likes) * 100) }));
+    }
+    lines.push(tr('发布时间：{time}', { time: new Date(record.createdAt).toLocaleString(i18n.locale()) }));
+    return lines.join('\n');
   }
   function linkedId(author) {
     const link = [...author.querySelectorAll('a[href]')].find(anchor => anchor.querySelector('time'));
@@ -73,11 +160,14 @@
       } catch { return false; }
     });
     if (!profileMatches) return;
+    // Edited posts link the detail timestamp to their edit history instead.
+    const permalink = location.pathname.replace(/\/$/, '');
     const hasPermalink = [...article.querySelectorAll('a[href]')].some(link => {
       if (!link.querySelector('time') || link.closest('article') !== article) return false;
       try {
         const url = new URL(link.getAttribute('href'), location.href);
-        return url.origin === location.origin && url.pathname.replace(/\/$/, '') === location.pathname.replace(/\/$/, '');
+        const target = url.pathname.replace(/\/$/, '');
+        return url.origin === location.origin && (target === permalink || target === `${permalink}/history`);
       } catch { return false; }
     });
     return hasPermalink ? route[2] : undefined;
@@ -97,67 +187,170 @@
     const timestamp = Date.parse(author.querySelector('time')?.getAttribute('datetime'));
     if (record && timestamp === record.createdAt) return quotedId;
   }
+  function findHandleRow(author) {
+    if (getComputedStyle(author).flexDirection !== 'column') return null;
+    const rows = [...author.children].filter(node =>
+      !node.hasAttribute('data-xfc-velocity-group') && !node.hasAttribute('data-xfc-inline-profile'));
+    if (rows.length < 2) return null;
+    const row = rows.slice(1).find(node => /@[a-zA-Z0-9_]{1,15}\b/.test(nativeText(node)));
+    if (!row) return null;
+    const style = getComputedStyle(row);
+    return style.display.includes('flex') && style.flexDirection.startsWith('row') ? row : null;
+  }
+  function nativeText(node) {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: child => child.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT
+        : child.hasAttribute('data-xfc-velocity-group') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+    });
+    let text = '';
+    while (walker.nextNode()) text += walker.currentNode.data;
+    return text;
+  }
   function render() {
     scheduled = false;
     const now = Date.now();
     for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
+    for (const [handle, entry] of followersByHandle) if (now - entry.at >= TTL) followersByHandle.delete(handle);
     const used = new Set();
-    if (settings.showTweetVelocity) for (const author of document.querySelectorAll(AUTHOR)) {
+    const usedSignals = new Set();
+    const usedGroups = new Set();
+    const usedRows = new Set();
+    const theme = pageTheme();
+    if (settings.showTweetVelocity && powered()) for (const author of document.querySelectorAll(AUTHOR)) {
       const id = tweetId(author);
       const record = tweets.get(id);
       if (!record || !record.valid) continue;
-      let badge = [...author.querySelectorAll('[data-xfc-velocity]')].find(node => node.closest(AUTHOR) === author);
+      const followers = resolveFollowers(record, author, now);
+      const time = author.querySelector('time');
+      const timestamp = time?.closest('a') || time?.parentElement;
+      let placement = 'inline';
+      let mountParent = null;
+      let mountAfter = null;
+      if (timestamp) {
+        mountAfter = timestamp;
+      } else {
+        const handleRow = findHandleRow(author);
+        if (handleRow) {
+          placement = 'detail-inline';
+          mountParent = handleRow;
+          if (!handleRow.hasAttribute('data-xfc-velocity-row')) handleRow.setAttribute('data-xfc-velocity-row', '');
+          usedRows.add(handleRow);
+        } else {
+          placement = getComputedStyle(author).flexDirection === 'column' ? 'stacked' : 'inline';
+          mountParent = author;
+        }
+      }
+      let group = [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node => node.closest(AUTHOR) === author);
+      if (!group) {
+        group = document.createElement('span');
+        group.setAttribute('data-xfc-velocity-group', '');
+      }
+      if (group.dataset.xfcPlacement !== placement) group.dataset.xfcPlacement = placement;
+      if (mountAfter) {
+        if (group.previousElementSibling !== mountAfter) mountAfter.after(group);
+      } else if (mountParent && group.parentElement !== mountParent) {
+        const inlineProfile = [...mountParent.children].find(node => node.hasAttribute('data-xfc-inline-profile'));
+        if (inlineProfile) inlineProfile.before(group);
+        else mountParent.append(group);
+      }
+      usedGroups.add(group);
+
+      let badge = [...group.children].find(node => node.hasAttribute('data-xfc-velocity'));
       if (!badge) {
         badge = document.createElement('span');
         badge.setAttribute('data-xfc-velocity', '');
         badge.tabIndex = 0;
-        const time = author.querySelector('time');
-        const timestamp = time?.closest('a') || time?.parentElement;
-        if (timestamp) timestamp.after(badge);
-        else author.append(badge);
+        group.prepend(badge);
       }
-      const rate = record.views / Math.max((now - record.createdAt) / 3600000, 0.1);
+      // Keep the rate tied to its view-count snapshot. DOM changes and cleanup
+      // timers must not make an unchanged reading tick down on screen.
+      const rate = record.views / Math.max((record.observedAt - record.createdAt) / 3600000, 0.1);
       const tier = rate >= settings.velocityViralThreshold ? 'viral' : rate >= settings.velocityRisingThreshold ? 'rising' : 'normal';
-      const text = `${number(rate)}/小时`;
-      const title = description(record, rate);
+      const text = tr('{rate}/小时', { rate: compactRate(rate) });
+      const title = description(record, rate, followers);
       if (badge.textContent !== text) badge.textContent = text;
       if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', title); }
       if (badge.dataset.tier !== tier) badge.dataset.tier = tier;
       used.add(badge);
+
+      let anchor = badge;
+      for (const signal of buildSignals(record, followers)) {
+        let tag = [...group.children].find(node => node.getAttribute('data-xfc-signal') === signal.kind);
+        if (!tag) {
+          tag = document.createElement('span');
+          tag.setAttribute('data-xfc-signal', signal.kind);
+          tag.tabIndex = 0;
+        }
+        if (tag.previousElementSibling !== anchor) anchor.after(tag);
+        if (tag.textContent !== signal.text) tag.textContent = signal.text;
+        if (tag.title !== signal.title) { tag.title = signal.title; tag.setAttribute('aria-label', signal.title); }
+        if (tag.dataset.xfcTheme !== theme) tag.dataset.xfcTheme = theme;
+        usedSignals.add(tag);
+        anchor = tag;
+      }
     }
     for (const badge of document.querySelectorAll('[data-xfc-velocity]')) if (!used.has(badge)) badge.remove();
+    for (const tag of document.querySelectorAll('[data-xfc-signal]')) if (!usedSignals.has(tag)) tag.remove();
+    for (const group of document.querySelectorAll('[data-xfc-velocity-group]')) if (!usedGroups.has(group)) group.remove();
+    for (const row of document.querySelectorAll('[data-xfc-velocity-row]')) if (!usedRows.has(row)) row.removeAttribute('data-xfc-velocity-row');
   }
   function schedule() {
     if (!scheduled) { scheduled = true; requestAnimationFrame(render); }
   }
   window.addEventListener('message', event => {
     const data = event.data;
-    if (event.source !== window || event.origin !== location.origin || data?.channel !== CHANNEL
-      || data.type !== 'tweets' || !Array.isArray(data.tweets) || data.tweets.length > 250) return;
+    if (event.source !== window || event.origin !== location.origin || data?.channel !== CHANNEL) return;
     const now = Date.now();
-    for (const record of data.tweets) {
-      if (!record || typeof record.id !== 'string' || !/^\d{1,25}$/.test(record.id)
-        || !Number.isFinite(record.observedAt) || record.observedAt > now || now - record.observedAt >= TTL
-        || (tweets.get(record.id)?.observedAt > record.observedAt)) continue;
-      const quotedId = typeof record.quotedId === 'string' && /^\d{1,25}$/.test(record.quotedId) ? record.quotedId : undefined;
-      if (record.valid === false) {
-        tweets.delete(record.id);
-        tweets.set(record.id, { id: record.id, valid: false, observedAt: record.observedAt, quotedId });
-        continue;
+    if (data.type === 'counts' && Array.isArray(data.users) && data.users.length <= 250) {
+      let changedFollowers = false;
+      for (const user of data.users) {
+        if (!user || typeof user.handle !== 'string' || !/^[a-zA-Z0-9_]{1,15}$/.test(user.handle)) continue;
+        if (!Number.isSafeInteger(user.count) || user.count < 0) continue;
+        const handle = user.handle.toLowerCase();
+        const at = user.observedAt?.count ?? now;
+        if (!Number.isFinite(at) || at > now || now - at >= TTL) continue;
+        const prev = followersByHandle.get(handle);
+        if (prev && at < prev.at) continue;
+        followersByHandle.delete(handle);
+        followersByHandle.set(handle, { count: user.count, at });
+        changedFollowers = true;
       }
-      if (record.valid !== true || !Number.isSafeInteger(record.views) || record.views < 0
-        || !Number.isFinite(record.createdAt) || record.createdAt < 0 || record.createdAt > now) continue;
-      const clean = { id: record.id, valid: true, views: record.views, createdAt: record.createdAt, observedAt: record.observedAt, quotedId };
-      for (const key of ['likes', 'reposts', 'replies', 'bookmarks']) {
-        if (Number.isSafeInteger(record[key]) && record[key] >= 0) clean[key] = record[key];
-      }
-      tweets.delete(record.id); tweets.set(record.id, clean);
+      while (followersByHandle.size > 5000) followersByHandle.delete(followersByHandle.keys().next().value);
+      if (changedFollowers) schedule();
+      return;
     }
-    while (tweets.size > 5000) tweets.delete(tweets.keys().next().value);
-    schedule();
+    if (data.type === 'tweets' && Array.isArray(data.tweets) && data.tweets.length <= 250) {
+      for (const record of data.tweets) {
+        if (!record || typeof record.id !== 'string' || !/^\d{1,25}$/.test(record.id)
+          || !Number.isFinite(record.observedAt) || record.observedAt > now || now - record.observedAt >= TTL
+          || (tweets.get(record.id)?.observedAt > record.observedAt)) continue;
+        const quotedId = typeof record.quotedId === 'string' && /^\d{1,25}$/.test(record.quotedId) ? record.quotedId : undefined;
+        if (record.valid === false) {
+          tweets.delete(record.id);
+          tweets.set(record.id, { id: record.id, valid: false, observedAt: record.observedAt, quotedId });
+          continue;
+        }
+        if (record.valid !== true || !Number.isSafeInteger(record.views) || record.views < 0
+          || !Number.isFinite(record.createdAt) || record.createdAt < 0 || record.createdAt > now) continue;
+        const clean = { id: record.id, valid: true, views: record.views, createdAt: record.createdAt, observedAt: record.observedAt, quotedId };
+        for (const key of ['likes', 'reposts', 'replies', 'bookmarks']) {
+          if (Number.isSafeInteger(record[key]) && record[key] >= 0) clean[key] = record[key];
+        }
+        if (typeof record.authorHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(record.authorHandle)) {
+          clean.authorHandle = record.authorHandle.toLowerCase();
+        }
+        if (Number.isSafeInteger(record.authorFollowers) && record.authorFollowers >= 0) {
+          clean.authorFollowers = record.authorFollowers;
+        }
+        tweets.delete(record.id); tweets.set(record.id, clean);
+      }
+      while (tweets.size > 5000) tweets.delete(tweets.keys().next().value);
+      schedule();
+    }
   });
   new MutationObserver(schedule).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
   window.addEventListener('popstate', schedule);
+  window.addEventListener('xpandmax:power', schedule);
   setInterval(schedule, 30000);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);
   schedule();

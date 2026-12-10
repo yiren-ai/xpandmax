@@ -1,5 +1,11 @@
 (() => {
   'use strict';
+  const i18n = globalThis.xpandmaxPageI18n || {
+    english: () => false,
+    t: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(vars, key) ? String(vars[key]) : match)),
+    locale: () => 'zh-CN'
+  };
+  const tr = i18n.t;
   const entries = new Map();
   const translators = new Map();
   const TTL = 30 * 60 * 1000;
@@ -13,7 +19,9 @@
   let generation = 0;
 
   const notify = () => window.dispatchEvent(new Event('xpandmax:translation'));
-  const supported = () => !loadingProvider && (provider !== 'local' || (typeof Translator !== 'undefined' && typeof Translator.create === 'function'
+  // 只给读得懂中文的人翻成中文：X 界面是中文，或浏览器语言里有中文。
+  const readsChinese = () => globalThis.xpandmaxPageI18n?.readsChinese?.() !== false;
+  const supported = () => readsChinese() && !loadingProvider && (provider !== 'local' || (typeof Translator !== 'undefined' && typeof Translator.create === 'function'
     && typeof LanguageDetector !== 'undefined' && typeof LanguageDetector.create === 'function'));
   if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
     let refresh = 0;
@@ -105,7 +113,7 @@
     entry.state = 'translating';
     try {
       if (!online && !entry.language) {
-        const results = await (await detector()).detect(entry.original);
+        const results = await (await detector()).detect(entry.context || entry.original);
         entry.language = results[0]?.detectedLanguage?.split('-')[0] || 'und';
       }
       if (!online && (entry.language === 'zh' || entry.language === 'und')) {
@@ -133,7 +141,7 @@
       entry.state = 'ready';
     } catch (error) {
       if (generation !== currentGeneration) return;
-      entry.error = online ? (error.userMessage || '在线翻译失败，请在插件翻译设置中测试连接') : '本地翻译不可用，可在插件翻译设置中接入 API';
+      entry.error = online ? (error.userMessage || tr('在线翻译失败，请在插件翻译设置中测试连接')) : tr('本地翻译不可用，可在插件翻译设置中接入 API');
       if (!online && error.name === 'NotAllowedError') {
         needsActivation = true;
         entry.state = 'activate';
@@ -167,7 +175,7 @@
     return entry || null;
   }
 
-  function request(text) {
+  function request(text, context) {
     if (!supported() || !needsTranslation(text)) return null;
     let entry = inspect(text);
     if (!entry) {
@@ -176,12 +184,14 @@
         if (!evictable) return null;
         entries.delete(evictable[0]);
       }
-      entry = { original: text, state: needsActivation ? 'activate' : 'queued', at: Date.now() };
+      entry = { original: text, context: typeof context === 'string' ? context : undefined, state: needsActivation ? 'activate' : 'queued', at: Date.now() };
       entries.set(text, entry);
       Promise.resolve().then(pump);
     }
     return entry;
   }
+
+  const accepts = text => supported() && Boolean(needsTranslation(text));
 
   function enable() {
     if (!supported()) return;
@@ -202,5 +212,5 @@
     pump();
   }
 
-  window.xpandmaxTranslations = Object.freeze({ inspect, request, enable });
+  window.xpandmaxTranslations = Object.freeze({ inspect, request, enable, accepts });
 })();

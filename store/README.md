@@ -1,14 +1,27 @@
-# XpandMax · Chrome Web Store 上架材料
+# XPand · Chrome Web Store 上架材料
 
 - 商店安装包：运行 `npm run package:store`，输出 `dist/xpandmax-版本号-chrome-web-store.zip`，`manifest.json` 直接位于 ZIP 根目录。
-- 图标：`extension/icons/`，包含 16、32、48、128 像素 PNG。
-- 宣传图：`promo-440x280.png`。
-- 商店文案、权限说明及审核步骤：`listing-zh-CN.txt`。
-- 演示截图：`screenshot-feed-1280x800.jpg`、`screenshot-profile-1280x800.jpg`。截图中的账号与数字均为演示数据，页面运行真实插件脚本，不含开发者个人账号内容。
+- 图标：`extension/icons/`，包含 16、32、48、128 像素 PNG，由 `generate_assets.py` 生成（需要 Pillow，仅制作素材时用）。
+- 截图与宣传图：运行 `npm run store:assets`（`render-listing.mjs`），输出
+  - `screenshots/zh-CN/1-author.jpg` … `5-popup.jpg`、`screenshots/en/` 同名 5 张，均为 1280×800；
+  - `promo/zh-CN-440x280.jpg`、`promo/en-440x280.jpg`。
+  前 4 张用官网 `website/assets/shots/` 里的真实 X 截图加标注，账号均为公开账号（中文图如 @DashHuang、@LiEvancool、@Aryaccl，英文图如 @Youkhna、@henrik_gombos、@rossark0、@callmeyoung93）；第 5 张是用真实插件渲染的弹窗。脚本会检查图片加载和元素是否越界，任一失败退出码为 1。
+- 商店文案、权限说明、审核步骤和隐私申报：`listing-zh-CN.txt`；英文条目和英文审核步骤：`listing-description-en.txt`。
 
-图标与宣传图为原创几何图形，不使用 X 或 Chrome 官方标志。素材重建脚本 `generate_assets.py` 仅在制作素材时需要 Pillow，不是插件运行依赖。
+图标与宣传图为原创几何图形（墨色底、开口圆环加一个黄点），不使用 X 或 Chrome 官方标志。
 
 发布前确认隐私政策地址可公开访问、联系邮箱正确、注册/身份与付款步骤完成，并按后台实际字段完成隐私申报。准备好 ZIP 或创建草稿不代表已送审，送审不代表已通过或已上架。
+
+
+## 1.0.0 更新提交（更名 XPand）
+
+- 上传包：`dist/xpandmax-1.0.0-chrome-web-store.zip`。沿用已有条目 ID `dckjdeemcnjccfbinnmncalmoajleboo`，不要新建插件。
+- 插件名和简介改由 `extension/_locales/` 提供：`default_locale` 为 `zh_CN`，另有 `en`。上传后商店后台会出现英文条目，需要补英文的详细介绍（`listing-description-en.txt`）、英文截图和英文宣传图。
+- 中文条目：名称、简短描述、详细介绍按 `listing-zh-CN.txt` 替换；截图换成 `screenshots/zh-CN/` 5 张，宣传图换成 `promo/zh-CN-440x280.jpg`。旧的 `screenshot-*.jpg` 和 `promo-440x280.png` 已删除，后台里的旧图也要删掉。
+- 单一用途、站点权限、storage 权限、可选站点权限理由新增了特别关注相关说明，按 `listing-zh-CN.txt` 更新；审核测试说明按新弹窗结构重写，中英文各一份。
+- 弹窗默认中文，底部可切换英文；选择保存在扩展页面自己的 localStorage。
+- 弹窗右上角新增总开关（存储键 `extensionEnabled`，默认开）：关掉后所有功能停用、X 页面恢复原样。storage 权限理由已改为九个布尔设置，中英文审核步骤都加了这一条。
+- 商店文案、截图、宣传图只能在开发者后台手动改，API v2 没有对应接口；包上传和送审见 [API.md](API.md)。上架后再把官网的版本号改成 1.0.0，并删除隐私页里「商店中显示为 XpandMax」那句。
 
 
 ## 0.9.2 更新提交

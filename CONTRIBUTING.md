@@ -1,4 +1,4 @@
-# 参与 XpandMax / Contributing
+# 参与 XPand / Contributing
 
 欢迎提交问题、修复、文档改进和 Pull Request。项目使用 [MIT 许可证](LICENSE)。优先把一个小功能做好；较大的功能或权限变更请先开 Issue 讨论。
 

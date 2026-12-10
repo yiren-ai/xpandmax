@@ -24,7 +24,7 @@ export async function extensionDigest(directory) {
 export async function validateChromeEvidence(file, directory, now = Date.now()) {
   const report = JSON.parse(await fs.readFile(file, 'utf8'));
   if (report.schema !== 1 || report.mode !== 'existing-authenticated-chrome-page'
-      || report.candidateDelivery !== 'temporary-page-code' || report.status !== 'passed') {
+      || !['temporary-page-code', 'unpacked-extension'].includes(report.candidateDelivery) || report.status !== 'passed') {
     throw new Error('Not a passing authenticated Chrome page validation report');
   }
   const age = now - Date.parse(report.verifiedAt);

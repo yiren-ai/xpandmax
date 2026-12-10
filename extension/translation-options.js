@@ -36,7 +36,7 @@
     try {
       $('settings').disabled = true;
       if (config.provider !== 'local') {
-        const url = new URL(config.provider === 'google' ? 'https://translate.googleapis.com' : config.endpoint);
+        const url = new URL(config.provider === 'google' ? 'https://translate.google.com' : config.endpoint);
         if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || (customProvider(config.provider) && !config.model)) {
           status.textContent = '请填写 HTTPS 接口地址和模型名称；地址不能包含密码、查询参数或片段';
           return;

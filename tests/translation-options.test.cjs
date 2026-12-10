@@ -67,7 +67,7 @@ test('Google needs no custom fields and requests only its fixed host', async () 
     assert.equal($('google-note').hidden, false);
     $('translation-form').dispatchEvent(new w.Event('submit', { cancelable: true }));
     await tick();
-    assert.equal(origins[0][0], 'https://translate.googleapis.com/*');
+    assert.equal(origins[0][0], 'https://translate.google.com/*');
     assert.deepEqual(JSON.parse(JSON.stringify(calls[1].config)), { provider: 'google' });
     assert.equal($('test').disabled, false);
     assert.equal($('api-key').value, '');

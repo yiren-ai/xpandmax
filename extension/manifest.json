@@ -37,6 +37,7 @@
         "https://twitter.com/*"
       ],
       "js": [
+        "pace.js",
         "page-i18n.js",
         "settings.js",
         "follow.js",

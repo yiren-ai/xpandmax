@@ -14,7 +14,7 @@ FILES = [
     "extension/settings.js", "extension/follow.js", "extension/popup.html", "extension/popup.js", "extension/popup.css",
     "extension/not-interested.js", "extension/special-follow.js", "extension/article.js",
     "extension/share.js", "extension/filter-rules.js", "extension/filter.js",
-    "extension/filter-options.html", "extension/filter-options.js", "extension/i18n.js", "extension/page-i18n.js",
+    "extension/filter-options.html", "extension/filter-options.js", "extension/i18n.js", "extension/page-i18n.js", "extension/pace.js",
     "extension/icons/icon16.png", "extension/icons/icon32.png",
     "extension/icons/icon48.png", "extension/icons/icon128.png",
 ]

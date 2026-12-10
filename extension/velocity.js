@@ -23,6 +23,7 @@
   const tweets = new Map();
   const followersByHandle = new Map();
   let scheduled = false;
+  let paced = null;
   const validThresholds = value => Number.isFinite(value.velocityRisingThreshold)
     && value.velocityRisingThreshold > 0 && Number.isFinite(value.velocityViralThreshold)
     && value.velocityViralThreshold > value.velocityRisingThreshold;
@@ -294,7 +295,8 @@
     for (const group of document.querySelectorAll('[data-xfc-velocity-group]')) if (!usedGroups.has(group)) group.remove();
     for (const row of document.querySelectorAll('[data-xfc-velocity-row]')) if (!usedRows.has(row)) row.removeAttribute('data-xfc-velocity-row');
   }
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (!scheduled) { scheduled = true; requestAnimationFrame(render); }
   }
   window.addEventListener('message', event => {
@@ -348,7 +350,9 @@
       schedule();
     }
   });
-  new MutationObserver(schedule).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  const observer = new MutationObserver(() => schedule(true));
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
   setInterval(schedule, 30000);

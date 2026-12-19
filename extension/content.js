@@ -19,6 +19,7 @@
   const promotedTweets = new Map();
   const TTL = 30 * 60 * 1000;
   let scheduled = false;
+  let paced = null;
   let preview;
   let previewAnchor;
   let expandedProfile = null;
@@ -1168,7 +1169,8 @@
     });
   }
 
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(render);
@@ -1352,31 +1354,32 @@
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); expandedProfile = null; schedule(); }
   });
-  window.addEventListener('scroll', () => { hidePreview(); schedule(); }, true);
+  window.addEventListener('scroll', () => { hidePreview(); schedule(true); }, true);
   window.addEventListener('resize', hidePreview);
 
   // 监听路由、列表追加、虚拟列表复用和名字变化。自身标签变化不会重复写入。
-  new MutationObserver(mutations => {
-    // 预览自身的文本和位置更新不触发下一次渲染，避免悬停时循环刷新。
-    if (mutations.some(mutation => {
-      if (mutation.type === 'attributes' && ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'].includes(mutation.attributeName)) {
-        return mutation.target === document.documentElement;
-      }
-      if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
-        return mutation.target.getAttribute?.('role') === 'tab';
-      }
-      if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
-        return mutation.target === document.body || mutation.target === document.documentElement;
-      }
-      return !mutation.target.parentElement?.closest('[data-xfc-preview]')
-        && !mutation.target.closest?.('[data-xfc-preview]')
-        && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
-        && !mutation.target.closest?.('[data-xfc-special-toast]');
-    })) schedule();
-  }).observe(document, {
+  // 预览自身的文本和位置更新不触发下一次渲染，避免悬停时循环刷新。
+  const relevant = mutations => mutations.some(mutation => {
+    if (mutation.type === 'attributes' && ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'].includes(mutation.attributeName)) {
+      return mutation.target === document.documentElement;
+    }
+    if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
+      return mutation.target.getAttribute?.('role') === 'tab';
+    }
+    if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
+      return mutation.target === document.body || mutation.target === document.documentElement;
+    }
+    return !mutation.target.parentElement?.closest('[data-xfc-preview]')
+      && !mutation.target.closest?.('[data-xfc-preview]')
+      && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
+      && !mutation.target.closest?.('[data-xfc-special-toast]');
+  });
+  const observer = new MutationObserver(mutations => { if (relevant(mutations)) schedule(true); });
+  observer.observe(document, {
     childList: true, subtree: true, characterData: true,
     attributes: true, attributeFilter: ['href', 'data-testid', 'class', 'style', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
   });
+  paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('pageshow', schedule);
   setInterval(schedule, 30000);

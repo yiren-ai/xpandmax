@@ -90,6 +90,111 @@ function author(handle, linked = true, testid = 'User-Name') {
   return `<div data-testid="${testid}"><div>${name}</div><div><span>@${handle}</span><time>1h</time></div></div>`;
 }
 
+function setupUnmarked(html, path = '/home') {
+  const t = setup(html);
+  const { w } = t;
+  w.history.replaceState({}, '', path);
+  w.eval(fs.readFileSync('extension/velocity.js', 'utf8'));
+  const now = Date.now();
+  const tweets = ['Alice', 'Bob'].map((handle, i) => ({
+    id: String(i + 1), authorHandle: handle, valid: true, views: (i + 1) * 5000,
+    observedAt: now, createdAt: now - 3600000
+  }));
+  send(w, [{ handle: 'Alice', count: 111 }, { handle: 'Bob', count: 222 }]);
+  w.postMessage({ channel, type: 'tweets', tweets });
+  return t;
+}
+
+test('作者标记缺失时用同站账号和时间链接恢复卡片和流速，换帖或恢复原标记不残留', async () => {
+  const { dom, main } = setupUnmarked(`<article><div id="header">
+    <a id="name" href="/Alice">作者</a><a id="permalink" href="/alice/status/1"><time>1h</time></a>
+    </div><div role="group"><button aria-label="3 喜欢次数。喜欢"></button></div></article>`);
+  try {
+    const header = main.querySelector('#header');
+    const check = (count, rate, views) => {
+      assert.deepEqual([...main.querySelectorAll('[data-xfc-inline-profile] [data-xfc-count]')].map(n => n.textContent), [count]);
+      assert.deepEqual([...main.querySelectorAll('[data-xfc-velocity]')].map(n => n.textContent), [rate]);
+      assert.deepEqual([...main.querySelectorAll('[data-xfc-views]')].map(n => n.textContent), [views]);
+    };
+    await tick();
+    check('111', '5,000/小时', '5,000');
+    assert.equal(header.hasAttribute('data-testid'), false);
+    main.querySelector('#permalink').href = '/Bob/status/2';
+    await tick();
+    assert.equal(main.querySelector('[data-xfc-inline-profile], [data-xfc-velocity], [data-xfc-views]'), null);
+    main.querySelector('#name').href = '/Bob';
+    await tick();
+    check('222', '1万/小时', '1万');
+    header.dataset.testid = 'UserName';
+    main.querySelector('button[aria-label*="喜欢"]').dataset.testid = 'like';
+    await tick();
+    check('222', '1万/小时', '1万');
+  } finally { dom.window.close(); }
+});
+
+test('详情页通过无障碍标签和编辑历史时间匹配作者，正文提及及引用不参与匹配', async () => {
+  const { dom, main } = setupUnmarked(`<article aria-labelledby="other name body">
+    <div id="name"><div><a href="/Alice">Alice</a></div><div><a href="/Alice">@Alice</a></div></div>
+    <div id="body" data-testid="tweetText"><a href="/Bob">@Bob</a></div>
+    <div role="link"><div id="other"><a href="/Bob">Bob</a><a href="/Bob/status/2"><time>2h</time></a></div></div>
+    <a href="/Alice/status/1/history"><time>1h</time></a>
+    <a href="/Alice/status/1/analytics">5,000</a><div role="group"><button data-testid="like"></button></div>
+    </article>`, '/Alice/status/1');
+  try {
+    await tick();
+    assert.equal(main.querySelector('#name [data-xfc-count]').textContent, '111');
+    assert.equal(main.querySelector('#name [data-xfc-velocity]').textContent, '5,000/小时');
+    assert.equal(main.querySelector('[data-xfc-views], #body [data-xfc-inline-profile], #other [data-xfc-velocity]'), null);
+  } finally { dom.window.close(); }
+});
+
+test('账号不一致、引用、外链、正文和歧义时间链接均不触发备用匹配', async () => {
+  const base = '<a href="/Alice">Alice</a><a href="/Alice/status/1"><time>1h</time></a>';
+  const { dom, main } = setupUnmarked([
+    base.replace('/Alice/status', '/Bob/status'),
+    base.replace('/Alice/status', 'https://example.com/Alice/status'),
+    '<div role="link">' + base + '</div>',
+    '<div data-testid="tweetText">' + base + '</div>',
+    base + '<a href="/Bob/status/2"><time>2h</time></a>',
+    '<a href="/Alice/status/1"><time>1h</time></a><a href="/Alice">@Alice</a>'
+  ].map(body => '<article><div>' + body + '</div></article>').join(''));
+  try {
+    await tick();
+    assert.equal(main.querySelector('[data-xfc-inline-profile], [data-xfc-velocity]'), null);
+  } finally { dom.window.close(); }
+});
+
+test('主帖和引用都缺作者标记时分别匹配，时间不一致时移除引用流速', async () => {
+  const now = Date.now();
+  const createdAt = now - 3600000;
+  const { dom, w, main } = setupUnmarked(`<article>
+    <div><a href="/Alice">Alice</a><a href="/Alice/status/1"><time>1h</time></a></div>
+    <div role="link"><div><div>Bob<div role="link"></div></div>
+      <div><span>@Bob</span><div><time datetime="${new Date(createdAt).toISOString()}">1h</time></div></div>
+    </div></div></article>`);
+  try {
+    const common = { valid: true, createdAt, observedAt: Date.now() };
+    w.postMessage({ channel, type: 'tweets', tweets: [
+      { ...common, id: '1', authorHandle: 'alice', views: 1200, quotedId: '2' },
+      { ...common, id: '2', authorHandle: 'bob', views: 3500 }
+    ] });
+    await tick();
+    const card = main.querySelector('[data-xfc-layout="quote"]');
+    assert.equal(card.dataset.xfcHandle, 'bob');
+    assert.equal(card.querySelector('[data-xfc-count]').textContent, '222');
+    const rates = main.querySelectorAll('[data-xfc-velocity]');
+    assert.equal(rates.length, 2);
+    assert.equal(rates[1].textContent, '3,500/小时');
+    w.dispatchEvent(new w.PopStateEvent('popstate'));
+    await tick();
+    assert.ok(rates[1].isConnected);
+    main.querySelector('time[datetime]').dateTime = new Date(createdAt - 1000).toISOString();
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-velocity]').length, 1);
+    assert.equal(main.querySelector('[data-xfc-velocity]').textContent, '1,200/小时');
+  } finally { dom.window.close(); }
+});
+
 test('首页原帖、无链接的引用帖分别映射作者，正文提及不添加标签', async () => {
   const { dom, w, main } = setup(`<article>${author('Alice')}<p><a href="/Carol">@Carol</a></p><div role="link">${author('Bob', false)}</div></article>`);
   try {

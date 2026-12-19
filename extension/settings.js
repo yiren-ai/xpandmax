@@ -20,25 +20,44 @@
   };
   const changedSinceLoad = new Set();
   const UNREAD_TITLE = /^\(\d+\+?\)\s+/;
+  const TITLE_DELAY_MS = 100;
+  const TITLE_WINDOW_MS = 1500;
+  let settingsReady = !globalThis.chrome?.storage?.local;
+  let titleTimer = null;
+  let previousWrite = -Infinity;
+  let lastWrite = -Infinity;
   let savedUnreadTitle = null;
   let powered = defaults.extensionEnabled;
   // 总开关关闭时，各功能按“已关闭”生效，页面上的标记由各脚本自行清理。
   const active = key => settings.extensionEnabled && settings[key];
 
   const syncTitle = () => {
-    if (!document.title) return;
-    if (active('hideNotificationCount')) {
-      if (UNREAD_TITLE.test(document.title)) {
-        savedUnreadTitle = document.title;
-        document.title = document.title.replace(UNREAD_TITLE, '');
-      } else if (savedUnreadTitle && savedUnreadTitle.replace(UNREAD_TITLE, '') !== document.title) {
-        savedUnreadTitle = null;
+    clearTimeout(titleTimer);
+    titleTimer = null;
+    if (!settingsReady) return;
+    const title = document.title;
+    if (!active('hideNotificationCount')) {
+      previousWrite = lastWrite = -Infinity;
+      if (savedUnreadTitle && savedUnreadTitle.replace(UNREAD_TITLE, '') === title) {
+        document.title = savedUnreadTitle;
       }
-    } else if (savedUnreadTitle && savedUnreadTitle.replace(UNREAD_TITLE, '') === document.title) {
-      const restore = savedUnreadTitle;
       savedUnreadTitle = null;
-      document.title = restore;
+      return;
     }
+    if (!UNREAD_TITLE.test(title)) {
+      if (savedUnreadTitle?.replace(UNREAD_TITLE, '') !== title) savedUnreadTitle = null;
+      return;
+    }
+    // 页面连续恢复未读数时让出标题，不用定时器重试。保留页面内的角标隐藏。
+    const now = performance.now();
+    if (now - previousWrite < TITLE_WINDOW_MS) {
+      savedUnreadTitle = null;
+      return;
+    }
+    previousWrite = lastWrite;
+    lastWrite = now;
+    savedUnreadTitle = title;
+    document.title = title.replace(UNREAD_TITLE, '');
   };
 
   const apply = () => {
@@ -55,7 +74,15 @@
 
   const observeTitle = () => {
     if (!document.head) return false;
-    new MutationObserver(syncTitle).observe(document.head, { childList: true, subtree: true, characterData: true });
+    // MutationObserver 内直接写标题会与另一个观察器在同一轮微任务中互相唤醒，
+    // 导致浏览器无法处理输入，甚至无法加载用户保存的关闭设置。
+    new MutationObserver(changes => {
+      if (!settingsReady || !active('hideNotificationCount') || titleTimer !== null) return;
+      if (!changes.some(({ target, addedNodes, removedNodes }) =>
+        target.nodeName === 'TITLE' || target.parentNode?.nodeName === 'TITLE'
+        || [...addedNodes, ...removedNodes].some(node => node.nodeName === 'TITLE'))) return;
+      titleTimer = setTimeout(syncTitle, TITLE_DELAY_MS);
+    }).observe(document.head, { childList: true, subtree: true, characterData: true });
     return true;
   };
 
@@ -72,6 +99,7 @@
   if (!globalThis.chrome?.storage?.local) return;
   chrome.storage.local.get(defaults, saved => {
     if (chrome.runtime.lastError) return;
+    settingsReady = true;
     for (const key of Object.keys(settings)) {
       if (!changedSinceLoad.has(key)) {
         settings[key] = typeof saved[key] === 'boolean' ? saved[key] : defaults[key];

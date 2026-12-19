@@ -60,7 +60,8 @@ test('labels follow the X page language and keep Chinese when it is unset or Chi
 });
 
 test('English pages show velocity in K/hr with English badges and details', async () => {
-  const { dom, w } = setup(author('1'), { lang: 'en', scripts: ['velocity.js'] });
+  const html = author('1').replace('</article>', '<div role="group"><button data-testid="like"></button></div></article>');
+  const { dom, w } = setup(html, { lang: 'en', scripts: ['velocity.js'] });
   try {
     const now = Date.now();
     tweets(w, [{
@@ -70,6 +71,9 @@ test('English pages show velocity in K/hr with English badges and details', asyn
     await tick();
     const badge = w.document.querySelector('[data-xfc-velocity]');
     assert.equal(badge.textContent, '22K/hr');
+    const views = w.document.querySelector('[data-xfc-views]');
+    assert.equal(views.textContent, '22K');
+    assert.equal(views.title, 'Views: 22,000');
     assert.match(badge.title, /^Views: 22,000$/m);
     assert.match(badge.title, /^Velocity: 22,000\/hr/m);
     const signals = [...w.document.querySelectorAll('[data-xfc-signal]')].map(node => node.textContent);

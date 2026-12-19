@@ -861,6 +861,48 @@
   -webkit-line-clamp: 8 !important;
   overflow: hidden !important;
 }
+[role="group"]:has(> [data-xfc-views]) {
+  container: xfc-actions / inline-size;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+[data-xfc-views] {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  flex: 1 0 0%;
+  min-width: max-content;
+  margin-inline-end: 6px;
+  color: #536471;
+  font: 400 13px/19px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  white-space: nowrap;
+  cursor: help;
+}
+[data-xfc-views]::before {
+  content: "";
+  width: 19px;
+  height: 19px;
+  background:
+    linear-gradient(currentColor 0 0) 3px 6px / 2px 10px,
+    linear-gradient(currentColor 0 0) 7px 2px / 2px 14px,
+    linear-gradient(currentColor 0 0) 11px 9px / 2px 7px,
+    linear-gradient(currentColor 0 0) 15px 5px / 2px 11px;
+  background-repeat: no-repeat;
+}
+[data-xfc-views][data-xfc-theme="dark"] { color: #8b98a5; }
+@container xfc-actions (max-width: 400px) {
+  [data-xfc-views] {
+    order: -1;
+    flex-basis: 100%;
+    margin-inline-end: 0;
+  }
+  [role="group"] > :has(> button[data-testid]) { flex-basis: auto !important; }
+  [data-xfc-follow-slot] {
+    flex: 0 0 auto !important;
+    margin-inline-start: 8px;
+  }
+}
 [data-xfc-velocity-row] {
   flex-wrap: wrap !important;
   align-items: center !important;
@@ -1229,4 +1271,4 @@ article[data-xfc-special-follow-post="true"][data-xfc-special-follow-view="feed"
 [data-xfc-copy-toast][hidden] { display: none !important; }
 article[data-xfc-filtered],
 [data-testid="cellInnerDiv"]:has(article[data-xfc-filtered]) { display: none !important; }
-[data-xfc-enabled="false"] :is([data-xfc-velocity-group], [data-xfc-article-bar], [data-xfc-copy-markdown], [data-xfc-copy-toast], [data-xfc-special-toast]) { display: none !important; }
+[data-xfc-enabled="false"] :is([data-xfc-velocity-group], [data-xfc-views], [data-xfc-article-bar], [data-xfc-copy-markdown], [data-xfc-copy-toast], [data-xfc-special-toast]) { display: none !important; }

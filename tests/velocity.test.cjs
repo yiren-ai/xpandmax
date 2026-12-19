@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const tick = () => new Promise(resolve => setTimeout(resolve, 40));
 const author = id => `<div data-testid="User-Name"><a href="/demo/status/${id}"><time>1h</time></a></div>`;
+const actions = `<div role="group"><div><button data-testid="reply"></button></div>
+  <div><button data-testid="like"></button></div><div><button data-testid="bookmark"></button></div></div>`;
 
 test('UserName author rows retain velocity badges on timelines and detail pages', async () => {
   const t = setup(`<article>${author('1').replace('User-Name', 'UserName')}</article><article><div data-testid="UserName"><a href="/demo">Main author</a></div><a href="/demo/status/2"><time>1h</time></a></article>`);
@@ -42,22 +44,88 @@ function setup(html = author('1'), saved = {}, late = false) {
 const record = (id, overrides = {}) => ({ id, valid: true, observedAt: Date.now(), createdAt: Date.now() - 3600000, views: 10000, likes: 100, reposts: 10, replies: 5, bookmarks: 3, ...overrides });
 function send(w, tweets, origin = w.location.origin) { w.dispatchEvent(new w.MessageEvent('message', { data: { channel: 'x-follower-count-v1', type: 'tweets', tweets }, origin, source: w })); }
 
-test('master switch off removes velocity badges and turning it on restores them', async () => {
-  const t = setup();
+test('master switch off removes velocity badges and view totals and turning it on restores them', async () => {
+  const t = setup(`<article>${author('1')}${actions}</article>`);
   try {
     t.w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
     send(t.w, [record('1')]);
     await tick();
     assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 1);
+    assert.equal(t.w.document.querySelector('[data-xfc-views]').textContent, '1万');
     t.change({ extensionEnabled: false });
     await tick();
-    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity], [data-xfc-velocity-group], [data-xfc-velocity-row]').length, 0);
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity], [data-xfc-velocity-group], [data-xfc-velocity-row], [data-xfc-views]').length, 0);
     send(t.w, [record('1')]);
     await tick();
     assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 0);
     t.change({ extensionEnabled: true });
     await tick();
     assert.equal(t.w.document.querySelectorAll('[data-xfc-velocity]').length, 1);
+    assert.equal(t.w.document.querySelectorAll('[data-xfc-views]').length, 1);
+  } finally { t.dom.window.close(); }
+});
+
+test('missing totals use the exact snapshot, keep the follow slot and yield to native analytics', async () => {
+  const t = setup(`<article>${author('1')}${actions}</article>`);
+  const doc = t.w.document;
+  try {
+    const now = Date.now();
+    send(t.w, [record('1', { views: 85432, createdAt: now - 3 * 3600000, observedAt: now })]);
+    await tick();
+    const views = doc.querySelector('[data-xfc-views]');
+    const like = doc.querySelector('[data-testid="like"]');
+    assert.equal(views.previousElementSibling, like.parentElement);
+    assert.equal(views.textContent, '8.5万');
+    assert.equal(views.title, '浏览：85,432');
+    assert.equal(views.getAttribute('aria-label'), views.title);
+    assert.equal(doc.querySelector('[data-xfc-velocity]').textContent, '2.8万/小时');
+    like.dataset.testid = 'unlike';
+    like.parentElement.insertAdjacentHTML('afterend', '<div data-xfc-follow-slot></div>');
+    send(t.w, [record('1', { views: 90000 })]);
+    await tick();
+    assert.equal(views.previousElementSibling, doc.querySelector('[data-xfc-follow-slot]'));
+    assert.equal(views.textContent, '9万');
+    assert.equal(views.title, '浏览：90,000');
+    let mutations = 0;
+    const observer = new t.w.MutationObserver(changes => { mutations += changes.length; });
+    observer.observe(views.parentElement, { subtree: true, childList: true, attributes: true });
+    t.w.dispatchEvent(new t.w.PopStateEvent('popstate'));
+    await tick();
+    observer.disconnect();
+    assert.equal(mutations, 0, 'stable totals must not mutate the action bar');
+    views.after(Object.assign(doc.createElement('a'), { href: '/demo/status/1/analytics', textContent: '9万' }));
+    await tick();
+    assert.equal(doc.querySelector('[data-xfc-views]'), null);
+    doc.querySelector('a[href$="/analytics"]').remove();
+    await tick();
+    assert.equal(doc.querySelectorAll('[data-xfc-views]').length, 1);
+    t.change({ showTweetVelocity: false });
+    await tick();
+    assert.equal(doc.querySelector('[data-xfc-views]'), null);
+  } finally { t.dom.window.close(); }
+});
+
+test('native detail views, quotes, reused articles and unavailable data never get a stale total', async () => {
+  const t = setup(`<article><div data-testid="User-Name"><a href="/demo">Author</a></div>
+    <a href="/demo/status/1"><time>1h</time></a><a href="/demo/status/1/analytics">1万</a>${actions}</article>
+    <article>${author('2')}<div role="link">${author('3')}${actions}</div>${actions}</article>`);
+  const doc = t.w.document;
+  try {
+    t.w.history.replaceState({}, '', '/demo/status/1');
+    send(t.w, [record('1'), record('2', { views: 0 }), record('3', { views: 50000 })]);
+    await tick();
+    assert.equal(doc.querySelectorAll('[data-xfc-velocity]').length, 3);
+    assert.deepEqual([...doc.querySelectorAll('[data-xfc-views]')].map(n => n.textContent), ['0']);
+    assert.equal(doc.querySelector('[role="link"] [data-xfc-views]'), null);
+    doc.querySelector('a[href="/demo/status/2"]').href = '/demo/status/4';
+    await tick();
+    assert.equal(doc.querySelector('[data-xfc-views]'), null);
+    send(t.w, [record('4', { views: 1345 })]);
+    await tick();
+    assert.equal(doc.querySelector('[data-xfc-views]').textContent, '1,345');
+    send(t.w, [record('4', { valid: false })]);
+    await tick();
+    assert.equal(doc.querySelector('[data-xfc-views]'), null);
   } finally { t.dom.window.close(); }
 });
 

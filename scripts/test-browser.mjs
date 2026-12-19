@@ -130,6 +130,10 @@ try {
     assert.equal(await page.locator('[role="link"] [data-xfc-inline-profile]').getAttribute('data-xfc-layout'), 'quote');
     assert.equal(await page.locator('[data-xfc-follow]').count(), 2);
     assert.equal(await page.locator('[data-xfc-follow]').first().getAttribute('data-xfc-placement'), 'actionbar');
+    assert.equal(await page.locator('[data-xfc-views]').count(), 1);
+    assert.equal(await page.locator('[data-xfc-follow-slot] + [data-xfc-views]').textContent(), '6,000');
+    assert.equal(await page.locator('#tweet-followed [data-xfc-views]').count(), 0);
+    check('missing-view-count', 'Only the post without native analytics gets its own total next to Follow');
     assert.equal(await page.locator('#tweet-followed [data-xfc-follow]').getAttribute('data-xfc-follow-mode'), 'unfollow');
     assert.equal(await page.locator('#tweet-followed [data-xfc-follow]').getAttribute('data-xfc-follow-state'), 'following');
     assert.equal(await page.locator('[data-xfc-block]').count(), 1);
@@ -167,6 +171,25 @@ try {
     await page.locator('[data-testid="User-Name"]').evaluateAll(nodes => nodes.forEach(node => node.setAttribute('data-testid', 'UserName')));
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="UserName"] [data-xfc-velocity]').length === 3);
     check('alternate-author-rows', 'UserName rows retain original and linkless quote velocity badges');
+    const unmarked = await page.evaluate(async () => {
+      const posts = [...document.querySelectorAll('article')].slice(0, 2);
+      const headers = posts.flatMap(post => [...post.querySelectorAll('[data-testid="UserName"]')]);
+      const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      try {
+        headers.forEach(header => header.removeAttribute('data-testid'));
+        await settle();
+        return posts.map(post => ({
+          cards: [...post.querySelectorAll('[data-xfc-layout="card"]')].filter(n => n.checkVisibility()).length,
+          rates: [...post.querySelectorAll('[data-xfc-velocity]')].filter(n => n.checkVisibility()).length,
+          totals: post.querySelectorAll('[data-xfc-views]').length
+        }));
+      } finally {
+        headers.forEach(header => header.setAttribute('data-testid', 'UserName'));
+        await settle();
+      }
+    });
+    assert.deepEqual(unmarked, [{ cards: 1, rates: 2, totals: 1 }, { cards: 1, rates: 1, totals: 0 }]);
+    check('missing-author-markers', unmarked);
     await page.screenshot({ path: path.join(output, 'desktop.png') });
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${id}/popup.html`);
@@ -192,12 +215,38 @@ try {
     assert.equal(await page.locator('#chat-badge').isVisible(), true);
     await popup.locator('#hide-notification-count').check();
     await page.waitForFunction(() => !document.title.startsWith('(5)'));
+    const contention = await page.evaluate(async () => {
+      const cleanTitle = document.title;
+      const unread = '(5) ' + cleanTitle;
+      let restores = 0;
+      const other = new MutationObserver(() => {
+        if (document.title === cleanTitle && restores < 60) {
+          restores++;
+          document.title = unread;
+        }
+      });
+      other.observe(document.head, { childList: true, subtree: true, characterData: true });
+      try {
+        document.title = unread;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const beforeNextTask = restores;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return { beforeNextTask, restores, yielded: document.title === unread };
+      } finally { other.disconnect(); }
+    });
+    assert.equal(contention.beforeNextTask, 0);
+    assert.ok(contention.restores > 0 && contention.restores <= 2 && contention.yielded);
+    await popup.locator('#hide-notification-count').uncheck();
+    await page.waitForFunction(() => document.documentElement.dataset.xfcHideNotificationCount === 'false');
+    await popup.locator('#hide-notification-count').check();
+    await page.waitForFunction(() => !document.title.startsWith('(5)'));
+    check('title-contention', contention);
     await popup.locator('#show-not-interested').uncheck();
     await page.waitForFunction(() => !document.querySelector('[data-xfc-not-interested]'));
     await popup.locator('#show-not-interested').check();
     await page.waitForFunction(() => document.querySelectorAll('[data-xfc-not-interested]').length === 1);
     await popup.locator('#show-tweet-velocity').uncheck();
-    await page.waitForFunction(() => !document.querySelector('[data-xfc-velocity]') && !document.querySelector('[data-xfc-signal]'));
+    await page.waitForFunction(() => !document.querySelector('[data-xfc-velocity], [data-xfc-signal], [data-xfc-views]'));
     await popup.locator('#show-tweet-velocity').check();
     await page.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity]').length === 3 && document.querySelectorAll('[data-xfc-signal]').length === 2);
     await popup.locator('#velocity-threshold-toggle').click();
@@ -218,7 +267,7 @@ try {
     check('popup-fits-one-screen', 'Grouped popup fits within the 600px Chrome popup limit without scrolling');
     await popup.waitForTimeout(250);
     await popup.locator('body').screenshot({ path: path.join(output, 'popup.png') });
-    const injected = '[data-xfc-velocity], [data-xfc-signal], [data-xfc-inline-profile], [data-xfc-not-interested], [data-xfc-block], [data-xfc-special-follow]';
+    const injected = '[data-xfc-velocity], [data-xfc-views], [data-xfc-signal], [data-xfc-inline-profile], [data-xfc-not-interested], [data-xfc-block], [data-xfc-special-follow]';
     await popup.locator('#extension-enabled').uncheck();
     await page.waitForFunction(selector => !document.querySelector(selector) && document.title.startsWith('(5)')
       && document.documentElement.getAttribute('data-xfc-enabled') === 'false', injected);
@@ -236,10 +285,13 @@ try {
     check('second-tab-storage', 'A new X tab reads saved settings');
     await page.locator('#reuse').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity]').length === 1);
+    assert.equal(await page.locator('[data-xfc-views]').count(), 0);
     await page.locator('#restore').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity]').length === 3);
     check('virtual-list-reuse', 'Old original and quote badges disappear together, then recover without duplicates');
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator('[data-xfc-views]').evaluate(node =>
+      node.getBoundingClientRect().bottom <= node.parentElement.querySelector('[data-testid="like"]').getBoundingClientRect().top), true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: path.join(output, 'narrow.png') });
     check('narrow-layout', '390px viewport has no horizontal overflow');

@@ -121,6 +121,64 @@ test('较晚返回的初始设置不覆盖最新开关操作', () => {
   } finally { dom.window.close(); }
 });
 
+test('读取本地设置之前不抢写标题，已关闭的隐藏选项不会在启动时触发一次改写', async () => {
+  const { dom, w, finishLoad } = setupSettings({ hideNotificationCount: false }, true);
+  try {
+    assert.equal(w.document.title, '(2) X');
+    w.document.title = '(3) Home / X';
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(w.document.title, '(3) Home / X');
+    finishLoad();
+    assert.equal(w.document.title, '(3) Home / X');
+  } finally { dom.window.close(); }
+});
+
+test('页面持续写回未读数时先让出事件循环，短时间内最多隐藏两次，随后停止争抢', async () => {
+  const { dom, w, change } = setupSettings({ hideNotificationCount: false });
+  let restores = 0;
+  const other = new w.MutationObserver(() => {
+    // 如果旧逻辑回归，主动截断冲突，避免测试自身挂死。
+    if (w.document.title !== 'X' || restores >= 60) return;
+    restores++;
+    w.document.title = '(' + (restores + 2) + ') X';
+  });
+  try {
+    other.observe(w.document.head, { childList: true, subtree: true, characterData: true });
+    change(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(restores, 1);
+    await new Promise(resolve => setTimeout(resolve, 420));
+    assert.equal(restores, 2);
+    assert.equal(w.document.title, '(4) X');
+    assert.equal(w.getComputedStyle(w.document.querySelector('#unread')).display, 'none');
+    other.disconnect();
+    change(false);
+    assert.equal(w.document.title, '(4) X');
+    change(true);
+    assert.equal(w.document.title, 'X');
+  } finally { other.disconnect(); dom.window.close(); }
+});
+
+test('路由切换与未读数更新只处理最新标题，关闭开关也会取消排队的改写', async () => {
+  const { dom, w, change } = setupSettings();
+  try {
+    const title = w.document.createElement('title');
+    title.textContent = '(9) Post / X';
+    w.document.querySelector('title').replaceWith(title);
+    title.firstChild.data = '(10+) Post / X';
+    await new Promise(resolve => setTimeout(resolve, 160));
+    assert.equal(w.document.title, 'Post / X');
+    change(false);
+    assert.equal(w.document.title, '(10+) Post / X');
+    change(true);
+    w.document.title = '(1) Profile / X';
+    await Promise.resolve();
+    change(false, 'local', 'extensionEnabled');
+    await new Promise(resolve => setTimeout(resolve, 160));
+    assert.equal(w.document.title, '(1) Profile / X');
+  } finally { dom.window.close(); }
+});
+
 test('插件设置只保存布尔开关，保存失败时恢复原状态', () => {
   const dom = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), { runScripts: 'outside-only' });
   const w = dom.window;

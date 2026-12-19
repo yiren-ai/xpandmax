@@ -23,6 +23,7 @@
   const tweets = new Map();
   const followersByHandle = new Map();
   let scheduled = false;
+  let paced = null;
   const validThresholds = value => Number.isFinite(value.velocityRisingThreshold)
     && value.velocityRisingThreshold > 0 && Number.isFinite(value.velocityViralThreshold)
     && value.velocityViralThreshold > value.velocityRisingThreshold;
@@ -50,10 +51,10 @@
     });
   }
   const number = value => value.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
-  function compactRate(rate) {
-    if (i18n.english()) return i18n.compact(rate);
+  function compactCount(value) {
+    if (i18n.english()) return i18n.compact(value);
     // Round before choosing a unit so values near a boundary stay readable.
-    const rounded = Math.round(rate);
+    const rounded = Math.round(value);
     const unit = rounded >= 1e8 ? 1e8 : rounded >= 1e4 ? 1e4 : 1;
     return (rounded / unit).toLocaleString('zh-CN', { maximumFractionDigits: unit === 1 ? 0 : 1 })
       + (unit === 1e8 ? '亿' : unit === 1e4 ? '万' : '');
@@ -172,7 +173,8 @@
     });
     return hasPermalink ? route[2] : undefined;
   }
-  function tweetId(author) {
+  function tweetId(author, fallback) {
+    if (fallback?.header === author) return fallback.id;
     const direct = baseId(author);
     if (direct) return direct;
     // X quote cards have a time element but no status link. Resolve through
@@ -182,7 +184,8 @@
     if (!quote || !article || !article.contains(quote)) return;
     const outer = [...article.querySelectorAll(AUTHOR)]
       .find(row => !quote.contains(row) && row.closest('article') === article && baseId(row));
-    const quotedId = outer && tweets.get(baseId(outer))?.quotedId;
+    const outerId = fallback?.id || (outer && baseId(outer));
+    const quotedId = outerId && tweets.get(outerId)?.quotedId;
     const record = tweets.get(quotedId);
     const timestamp = Date.parse(author.querySelector('time')?.getAttribute('datetime'));
     if (record && timestamp === record.createdAt) return quotedId;
@@ -206,6 +209,41 @@
     while (walker.nextNode()) text += walker.currentNode.data;
     return text;
   }
+  function renderViews(author, record, theme, used, fallback) {
+    const article = author.closest('article');
+    if (!article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
+    // The detail page may show views next to the timestamp, outside the action bar.
+    if (article.querySelector(`a[href*="/status/${record.id}/analytics"]`)) return;
+    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"]')];
+    if (!likes.length && fallback) {
+      for (const button of article.querySelectorAll('[role="group"] button[aria-label]')) {
+        if (/(?:^|。)(?:喜欢|取消喜欢)$|(?:^|\. )(?:Like|Unlike)$/i.test(button.getAttribute('aria-label'))) likes.push(button);
+      }
+    }
+    for (const like of likes) {
+      const bar = like.parentElement.closest('[role="group"]');
+      if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))
+        || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"]')) continue;
+      let anchor = like;
+      while (anchor.parentElement !== bar) anchor = anchor.parentElement;
+      // content.js owns the slot immediately after Like. Never compete for it.
+      if (anchor.nextElementSibling?.hasAttribute('data-xfc-follow-slot')) anchor = anchor.nextElementSibling;
+      let views = bar.querySelector(':scope > [data-xfc-views]');
+      if (used.has(views)) continue;
+      if (!views) {
+        views = document.createElement('span');
+        views.setAttribute('data-xfc-views', '');
+        views.setAttribute('role', 'img');
+      }
+      if (views.previousElementSibling !== anchor) anchor.after(views);
+      const text = compactCount(record.views);
+      const title = tr('{label}：{value}', { label: tr('浏览'), value: number(record.views) });
+      if (views.textContent !== text) views.textContent = text;
+      if (views.title !== title) { views.title = title; views.setAttribute('aria-label', title); }
+      if (views.dataset.xfcTheme !== theme) views.dataset.xfcTheme = theme;
+      used.add(views);
+    }
+  }
   function render() {
     scheduled = false;
     const now = Date.now();
@@ -215,11 +253,20 @@
     const usedSignals = new Set();
     const usedGroups = new Set();
     const usedRows = new Set();
+    const usedViews = new Set();
     const theme = pageTheme();
-    if (settings.showTweetVelocity && powered()) for (const author of document.querySelectorAll(AUTHOR)) {
-      const id = tweetId(author);
+    const enabled = settings.showTweetVelocity && powered();
+    const inferred = enabled && globalThis.xpandmaxFallbackAuthors?.();
+    const authors = enabled ? [...document.querySelectorAll(AUTHOR)] : [];
+    if (inferred) authors.push(...inferred.extra.keys());
+    for (const author of authors) {
+      const fallback = inferred?.primary.get(author.closest('article'));
+      const id = tweetId(author, fallback);
       const record = tweets.get(id);
       if (!record || !record.valid) continue;
+      const handle = inferred?.extra.get(author);
+      if (handle && record.authorHandle && record.authorHandle !== handle) continue;
+      renderViews(author, record, theme, usedViews, fallback);
       const followers = resolveFollowers(record, author, now);
       const time = author.querySelector('time');
       const timestamp = time?.closest('a') || time?.parentElement;
@@ -240,7 +287,8 @@
           mountParent = author;
         }
       }
-      let group = [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node => node.closest(AUTHOR) === author);
+      let group = [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
+        handle ? !node.closest(AUTHOR) : node.closest(AUTHOR) === author);
       if (!group) {
         group = document.createElement('span');
         group.setAttribute('data-xfc-velocity-group', '');
@@ -266,7 +314,7 @@
       // timers must not make an unchanged reading tick down on screen.
       const rate = record.views / Math.max((record.observedAt - record.createdAt) / 3600000, 0.1);
       const tier = rate >= settings.velocityViralThreshold ? 'viral' : rate >= settings.velocityRisingThreshold ? 'rising' : 'normal';
-      const text = tr('{rate}/小时', { rate: compactRate(rate) });
+      const text = tr('{rate}/小时', { rate: compactCount(rate) });
       const title = description(record, rate, followers);
       if (badge.textContent !== text) badge.textContent = text;
       if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', title); }
@@ -289,12 +337,14 @@
         anchor = tag;
       }
     }
+    for (const node of document.querySelectorAll('[data-xfc-views]')) if (!usedViews.has(node)) node.remove();
     for (const badge of document.querySelectorAll('[data-xfc-velocity]')) if (!used.has(badge)) badge.remove();
     for (const tag of document.querySelectorAll('[data-xfc-signal]')) if (!usedSignals.has(tag)) tag.remove();
     for (const group of document.querySelectorAll('[data-xfc-velocity-group]')) if (!usedGroups.has(group)) group.remove();
     for (const row of document.querySelectorAll('[data-xfc-velocity-row]')) if (!usedRows.has(row)) row.removeAttribute('data-xfc-velocity-row');
   }
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (!scheduled) { scheduled = true; requestAnimationFrame(render); }
   }
   window.addEventListener('message', event => {
@@ -348,7 +398,9 @@
       schedule();
     }
   });
-  new MutationObserver(schedule).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  const observer = new MutationObserver(() => schedule(true));
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
   setInterval(schedule, 30000);

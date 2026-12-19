@@ -7,6 +7,7 @@
   };
   const tr = i18n.t;
   const CHANNEL = 'x-follower-count-v1';
+  const AUTHOR = '[data-testid="User-Name"], [data-testid="UserName"]';
   const BADGE = 'data-xfc-badge';
   const FIELDS = [
     'count', 'followingCount', 'createdAt',
@@ -19,6 +20,7 @@
   const promotedTweets = new Map();
   const TTL = 30 * 60 * 1000;
   let scheduled = false;
+  let paced = null;
   let preview;
   let previewAnchor;
   let expandedProfile = null;
@@ -202,6 +204,11 @@
     const profile = profileLink(header);
     if (profile) return { anchor: name, handle: profile.handle, mode: 'append' };
     // 引用帖中的名字不是链接；从标题的账号一栏读取完整 @handle。
+    const handle = quoteHandle(header);
+    return handle ? { anchor: name, handle, mode: 'append' } : null;
+  }
+
+  function quoteHandle(header) {
     const accountColumn = header.children[1];
     if (!accountColumn) return null;
     const handles = new Set();
@@ -211,8 +218,71 @@
       if (match) handles.add(match[1].toLowerCase());
     }
     if (handles.size !== 1) return null;
-    return { anchor: name, handle: [...handles][0], mode: 'append' };
+    return [...handles][0];
   }
+
+  // X can omit the author test ID. Require a timestamp permalink and a matching
+  // profile link in the same post. Never infer an author from body mentions.
+  function fallbackAuthors() {
+    const primary = new Map();
+    const extra = new Map();
+    for (const article of document.querySelectorAll('article')) {
+      const own = node => node.closest('article') === article
+        && !article.contains(node.closest('[role="link"], [data-testid="tweetText"], [data-xfc-inline-profile]'));
+      if ([...article.querySelectorAll(AUTHOR)].some(own)) continue;
+      const links = [...article.querySelectorAll('a[href*="/status/"] time')]
+        .map(time => time.closest('a')).filter(link => own(link.parentElement));
+      if (links.length !== 1) continue;
+      const link = links[0];
+      let url;
+      try { url = new URL(link.getAttribute('href'), location.href); } catch { continue; }
+      const match = url.pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/status\/(\d{1,25})(?:\/history)?\/?$/);
+      if (url.origin !== location.origin || !match) continue;
+      const handle = match[1].toLowerCase();
+      if (RESERVED_PROFILE_PATHS.has(handle)) continue;
+      const boundary = '[data-testid="tweetText"], [role="group"], [data-testid="caret"], article';
+      const isHeader = node => {
+        if (!node || node === article || !article.contains(node) || !own(node) || node.querySelector(boundary)) return false;
+        const profile = profileLink(node);
+        return profile?.handle === handle && !profile.link.closest('[data-xfc-inline-profile]')
+          && Boolean(profile.link.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING);
+      };
+      // Both timeline and detail articles normally reference the name row in
+      // aria-labelledby. Detail pages put the timestamp below the post body.
+      const detail = location.pathname.replace(/\/$/, '') === url.pathname.replace(/(?:\/history)?\/?$/, '');
+      const labels = (article.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      let header = labels.map(id => document.getElementById(id))
+        .find(node => isHeader(node) && (node.contains(link) || (detail && !node.querySelector('time'))));
+      if (!header) {
+        // Without ARIA labels use only a compact ancestor of the timestamp.
+        for (let node = link.parentElement; node && node !== article; node = node.parentElement) {
+          if (node.querySelector(boundary)) break;
+          if (isHeader(node)) { header = node; break; }
+        }
+      }
+      if (header) {
+        primary.set(article, { header, id: match[2] });
+        extra.set(header, handle);
+      }
+    }
+    // Linkless quote cards have a name column and an @handle + time column.
+    // Stop at the quote boundary, never look in its outer post for an account.
+    for (const time of document.querySelectorAll('article [role="link"] time[datetime]')) {
+      if (time.closest('a, [data-testid="tweetText"]') || time.closest(AUTHOR)) continue;
+      const quote = time.closest('[role="link"]');
+      if (!quote || !time.closest('article')?.contains(quote) || quote.querySelector(AUTHOR)
+        || !Number.isFinite(Date.parse(time.dateTime))) continue;
+      for (let node = time.parentElement; node && node !== quote; node = node.parentElement) {
+        if (node.querySelector('[data-testid="tweetText"]')) break;
+        if (!node.children[1]?.contains(time) || !node.firstElementChild.textContent.trim()) continue;
+        const handle = quoteHandle(node);
+        if (handle) { extra.set(node, handle); break; }
+      }
+    }
+    return { primary, extra };
+  }
+  // velocity.js runs in the same isolated world, independently of the profile toggle.
+  globalThis.xpandmaxFallbackAuthors = fallbackAuthors;
 
   function setText(node, text) {
     if (node.textContent !== text) node.textContent = text;
@@ -435,7 +505,8 @@
 
   function resolveInlineHost(header, article, isQuote) {
     if (!article) return header;
-    const headersIn = node => node.querySelectorAll('[data-testid="User-Name"], [data-testid="UserName"]').length;
+    const inferred = !header.matches(AUTHOR);
+    const headersIn = node => node.querySelectorAll(AUTHOR).length + (inferred && node.contains(header) ? 1 : 0);
     if (!isQuote) {
       let node = header.parentElement;
       while (node && node !== article) {
@@ -563,10 +634,13 @@
         const profile = profileLink(cell);
         if (profile) targets.push({ root: cell, anchor: profile.link, handle: profile.handle, mode: 'after' });
       }
-      for (const header of document.querySelectorAll('[data-testid="User-Name"], [data-testid="UserName"]')) {
+      for (const header of document.querySelectorAll(AUTHOR)) {
         if (header.closest('[data-testid="UserCell"]')) continue;
         const profile = authorHeader(header);
         if (profile) targets.push({ root: header, ...profile });
+      }
+      for (const [header, handle] of fallbackAuthors().extra) {
+        targets.push({ root: header, handle, mode: 'append' });
       }
     }
     const liveBadges = new Set();
@@ -660,7 +734,7 @@
           && !window.xpandmaxSpecialFollow?.isViewingBoundListTimeline?.();
         setOptionalPart(countToggle, 'data-xfc-special-pill', showSpecialPill ? tr('★ 特别关注') : '');
 
-        const primaryHeader = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
+        const primaryHeader = article.querySelector(AUTHOR);
         const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
         const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
         const followState = window.xpandmaxFollow?.state(profile.handle);
@@ -941,7 +1015,7 @@
       const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
       const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
       for (const article of document.querySelectorAll('article')) {
-        const primaryHeader = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
+        const primaryHeader = article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
@@ -996,7 +1070,7 @@
       const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
       for (const article of document.querySelectorAll('article')) {
         if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
-        const primaryHeader = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
+        const primaryHeader = article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
@@ -1096,7 +1170,7 @@
 
       for (const article of document.querySelectorAll('article')) {
         if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
-        const primaryHeader = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
+        const primaryHeader = article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
@@ -1168,7 +1242,8 @@
     });
   }
 
-  function schedule() {
+  function schedule(reactive) {
+    if (paced) return paced(reactive);
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(render);
@@ -1352,31 +1427,32 @@
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); expandedProfile = null; schedule(); }
   });
-  window.addEventListener('scroll', () => { hidePreview(); schedule(); }, true);
+  window.addEventListener('scroll', () => { hidePreview(); schedule(true); }, true);
   window.addEventListener('resize', hidePreview);
 
   // 监听路由、列表追加、虚拟列表复用和名字变化。自身标签变化不会重复写入。
-  new MutationObserver(mutations => {
-    // 预览自身的文本和位置更新不触发下一次渲染，避免悬停时循环刷新。
-    if (mutations.some(mutation => {
-      if (mutation.type === 'attributes' && ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'].includes(mutation.attributeName)) {
-        return mutation.target === document.documentElement;
-      }
-      if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
-        return mutation.target.getAttribute?.('role') === 'tab';
-      }
-      if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
-        return mutation.target === document.body || mutation.target === document.documentElement;
-      }
-      return !mutation.target.parentElement?.closest('[data-xfc-preview]')
-        && !mutation.target.closest?.('[data-xfc-preview]')
-        && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
-        && !mutation.target.closest?.('[data-xfc-special-toast]');
-    })) schedule();
-  }).observe(document, {
+  // 预览自身的文本和位置更新不触发下一次渲染，避免悬停时循环刷新。
+  const relevant = mutations => mutations.some(mutation => {
+    if (mutation.type === 'attributes' && ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'].includes(mutation.attributeName)) {
+      return mutation.target === document.documentElement;
+    }
+    if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
+      return mutation.target.getAttribute?.('role') === 'tab';
+    }
+    if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
+      return mutation.target === document.body || mutation.target === document.documentElement;
+    }
+    return !mutation.target.parentElement?.closest('[data-xfc-preview]')
+      && !mutation.target.closest?.('[data-xfc-preview]')
+      && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
+      && !mutation.target.closest?.('[data-xfc-special-toast]');
+  });
+  const observer = new MutationObserver(mutations => { if (relevant(mutations)) schedule(true); });
+  observer.observe(document, {
     childList: true, subtree: true, characterData: true,
     attributes: true, attributeFilter: ['href', 'data-testid', 'class', 'style', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
   });
+  paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('pageshow', schedule);
   setInterval(schedule, 30000);

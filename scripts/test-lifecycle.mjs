@@ -57,10 +57,17 @@ try {
   const install = () => session.send('Extensions.loadUnpacked', {path: extension});
   const {id} = await install();
   let popup;
-  const open = async () => {
+  const open = async (missing = true) => {
     popup = await ctx.newPage();
+    await page.bringToFront();
     await popup.goto('chrome-extension://' + id + '/popup.html');
     await popup.waitForSelector('#extension-enabled:enabled');
+    await popup.waitForTimeout(350);
+    const tip = await popup.locator('#refresh-tip').isVisible();
+    const height = await popup.evaluate(() => document.body.offsetHeight);
+    console.log('TIP', { missing, tip, height });
+    assert.equal(tip, missing);
+    assert.ok(height <= 600);
     console.log('POPUP', await popup.evaluate(() => [chrome.runtime.getManifest().version, ...['extension-enabled','show-author-profile','show-tweet-velocity'].map(id=>document.getElementById(id).checked)]));
   };
   const power = async value => {
@@ -75,15 +82,19 @@ try {
     await page.waitForSelector('a[href="/author11"]');
     await snap(label+'-switch');
     await page.evaluate(() => stream(21,true));
-    await snap(label+'-append');
+    const appended = await snap(label+'-append');
+    assert.equal(appended.cards, label === 'updated-on' ? 8 : 0);
   };
   const refresh = async label => {
     await page.reload();
     await page.waitForSelector('article');
-    await snap(label+'-refresh');
+    const data = await snap(label+'-refresh');
+    assert.equal(data.cards, label === 'off' ? 0 : 4);
+    await popup.close();
+    await open(false);
   };
   await open();
-  await snap('installed');
+  assert.equal((await snap('installed')).cards, 0);
   await power(false); await power(true);
   await snap('installed-cycle');
   await more('installed');
@@ -91,7 +102,7 @@ try {
   await power(false); await snap('old-off');
   await refresh('off');
   await more('off');
-  await power(true); await snap('enabled-without-refresh');
+  await power(true); assert.equal((await snap('enabled-without-refresh')).cards, 8);
   await power(false); await snap('before-update-disabled');
   const upgrade = async next => {
     await popup.close();
@@ -102,7 +113,7 @@ try {
   };
   await page.fill('textarea','keep');
   await upgrade('1.0.5');
-  await power(true); await snap('updated-then-enabled');
+  await power(true); assert.equal((await snap('updated-then-enabled')).enabled, 'false');
   await more('updated-then-enabled');
   await refresh('updated-then-enabled');
   await page.fill('textarea','keep');

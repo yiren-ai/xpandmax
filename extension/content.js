@@ -213,7 +213,8 @@
     if (!accountColumn) return null;
     const handles = new Set();
     for (const node of accountColumn.querySelectorAll('span, div')) {
-      if (node.children.length) continue;
+      // 整页翻译可能给文本套多层 font。仍核对原账号栏的完整文本，避免截取局部提及。
+      if (node.children.length && (node.firstElementChild.localName !== 'font' || node.querySelector(':not(font)'))) continue;
       const match = node.textContent.trim().match(/^@([a-zA-Z0-9_]{1,15})$/);
       if (match) handles.add(match[1].toLowerCase());
     }

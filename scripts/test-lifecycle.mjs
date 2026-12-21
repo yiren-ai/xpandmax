@@ -26,6 +26,7 @@ try {
   await ctx.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.protocol === 'chrome-extension:') return route.continue();
+    if (url.origin === 'https://example.test') return route.fulfill({contentType: 'text/html', body:'<!doctype html><title>Unrelated</title>'});
     if (url.origin !== 'https://x.com') return route.abort();
     if (url.pathname === '/home') return route.fulfill({ contentType: 'text/html', body: html });
     if (url.pathname !== '/i/api/graphql/fixture/HomeTimeline') return route.abort();
@@ -57,9 +58,9 @@ try {
   const install = () => session.send('Extensions.loadUnpacked', {path: extension});
   const {id} = await install();
   let popup;
-  const open = async (missing = true) => {
+  const open = async (missing = true, target = page) => {
     popup = await ctx.newPage();
-    await page.bringToFront();
+    await target.bringToFront();
     await popup.goto('chrome-extension://' + id + '/popup.html');
     await popup.waitForSelector('#extension-enabled:enabled');
     await popup.waitForTimeout(350);
@@ -67,6 +68,7 @@ try {
     const height = await popup.evaluate(() => document.body.offsetHeight);
     console.log('TIP', { missing, tip, height });
     assert.equal(tip, missing);
+    if (tip) assert.match(await popup.locator('#refresh-tip').innerText(), /^如果 X 页面没有变化，请在新标签页打开 X，或保存草稿后刷新 X 页面。$/);
     assert.ok(height <= 600);
     console.log('POPUP', await popup.evaluate(() => [chrome.runtime.getManifest().version, ...['extension-enabled','show-author-profile','show-tweet-velocity'].map(id=>document.getElementById(id).checked)]));
   };
@@ -97,6 +99,18 @@ try {
   assert.equal((await snap('installed')).cards, 0);
   await power(false); await power(true);
   await snap('installed-cycle');
+  await popup.close();
+  for (const [label, target, missing] of [['other-site','https://example.test/',true],['restricted','chrome://newtab/',true],['new-X','https://x.com/home',false]]) {
+    const other = await ctx.newPage();
+    await other.goto(target);
+    if (!missing) await other.waitForFunction(()=>document.querySelectorAll('[data-xfc-velocity]').length===4);
+    await open(missing, other);
+    console.log('CONTEXT',label,'OK');
+    await popup.close();
+    await other.close();
+  }
+  assert.equal((await snap('original-after-new-tab')).draft,true);
+  await open(true);
   await more('installed');
   await refresh('installed');
   await power(false); await snap('old-off');

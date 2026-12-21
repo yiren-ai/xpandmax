@@ -6,6 +6,10 @@ body { margin:0; font:15px system-ui; background:white; color:#0f1419; }
 main { max-width:600px; margin:auto; padding:20px; }
 nav { display:flex; gap:12px; padding:12px 20px; border-bottom:1px solid #eff3f4; font-size:13px; }
 header[role="banner"] nav { flex-wrap:wrap; align-items:center; }
+.author-row { display:flex; align-items:flex-start; justify-content:space-between; }
+.author-row > [data-testid="User-Name"] { height:20px; overflow:hidden; white-space:nowrap; }
+.author-actions { display:flex; align-items:center; }
+.author-actions button { flex:none; width:20px; min-height:20px; padding:0; border:none; background:none; color:inherit; }
 article { padding:20px 0; border-bottom:1px solid #eff3f4; }
 [data-testid="User-Name"] { display:flex; align-items:center; min-width:0; }
 [data-testid="User-Name"] > div { display:flex; align-items:center; min-width:0; }
@@ -29,13 +33,14 @@ button { cursor:pointer; }
   <button id="tab-special" role="tab" type="button" aria-selected="false" style="border:0;background:none;font:400 14px system-ui;color:#536471">特别关注</button>
 </div>
 <article data-testid="tweet">
-<div><div style="display:flex;align-items:center;justify-content:space-between"><div data-testid="User-Name"><div><a href="/fixture_author">测试作者</a></div><div><a href="/fixture_author/status/101"><time>1 小时</time></a></div></div><button data-testid="caret" type="button" style="border:0;background:none;padding:0">···</button></div></div>
+<div><div class="author-row"><div data-testid="User-Name"><div><a href="/fixture_author">测试作者</a></div><div><a href="/fixture_author/status/101"><time>1 小时</time></a></div></div><div class="author-actions"><button type="button" aria-label="Grok">G</button><div style="display:flex"><button data-testid="caret" type="button">···</button></div></div></div></div>
 <p>原帖与无独立链接的引用帖应分别显示流速。</p>
 <div role="link"><div data-testid="User-Name"><div>引用作者</div><div><span>@fixture_quote</span><div><time id="quote-time">2 小时</time></div></div></div><p>引用卡片不使用原帖的数据。</p></div>
 <div role="group" style="display:flex;justify-content:space-between;column-gap:4px;margin-top:12px;font-size:13px;color:#536471"><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="reply" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">12</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="retweet" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">8</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="like" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">128</button></div><div style="display:flex"><button id="share-101" aria-haspopup="menu" aria-expanded="false" aria-label="分享帖子" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">分享</button></div></div>
 </article>
 <article data-testid="tweet" id="tweet-followed">
-<div><div style="display:flex;align-items:center;justify-content:space-between"><div data-testid="User-Name"><div><a href="/fixture_mutual">已关作者</a></div><div><a href="/fixture_mutual/status/104"><time>2 小时</time></a></div></div><button data-testid="caret" type="button" style="border:0;background:none;padding:0">···</button></div></div>
+<div data-testid="socialContext">转帖</div>
+<div><div class="author-row"><div data-testid="User-Name"><div><a href="/fixture_mutual">已关作者</a></div><div><a href="/fixture_mutual/status/104"><time>2 小时</time></a></div></div><button data-testid="caret" type="button" style="height:20px;border:0;background:none;padding:0">···</button></div></div>
 <p>已关注作者卡片应显示点赞旁取关与右上角屏蔽入口。</p>
 <div role="group" style="display:flex;justify-content:space-between;column-gap:4px;margin-top:12px;font-size:13px;color:#536471"><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="reply" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">10</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="retweet" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">3</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><button data-testid="like" type="button" style="border:0;background:none;padding:0;color:inherit;font:inherit">12</button></div><div style="flex:1 1 0%;min-width:0;display:flex"><a href="/fixture_mutual/status/104/analytics">1,200</a></div></div>
 </article>

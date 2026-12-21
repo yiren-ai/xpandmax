@@ -470,6 +470,15 @@
   cursor: pointer !important;
   transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease !important;
 }
+/* Keep the 30px hit target centered in X's 20px tweet header without stretching the row. */
+[data-xfc-not-interested],
+[data-xfc-block],
+[data-xfc-special-follow][data-xfc-context="tweet"] {
+  align-self: center !important;
+  margin-block: -5px !important;
+  position: relative !important;
+  z-index: 1 !important;
+}
 [data-xfc-not-interested][data-xfc-push-right="true"],
 [data-xfc-block][data-xfc-push-right="true"],
 [data-xfc-special-follow][data-xfc-push-right="true"] {

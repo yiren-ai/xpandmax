@@ -140,6 +140,54 @@ try {
     assert.equal(await page.locator('#tweet-followed [data-xfc-block]').count(), 1);
     assert.equal(await page.locator('#tweet-followed [data-xfc-not-interested]').count(), 0);
     assert.equal(await page.locator('[data-xfc-not-interested]').count(), 1);
+    const actions = '[data-xfc-not-interested], [data-xfc-block], [data-xfc-special-follow]';
+    assert.equal(await page.locator('[role="link"]').locator(actions).count(), 0);
+    for (const width of [1100, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const dark of [false, true]) {
+        await page.evaluate(dark => {
+          document.body.style.backgroundColor = dark ? '#15202b' : 'white';
+          document.body.style.color = dark ? 'white' : '#0f1419';
+        }, dark);
+        await page.waitForFunction(theme => document.querySelector('[data-xfc-block]')?.dataset.xfcTheme === theme,
+          dark ? 'dark' : 'light');
+        const rows = await page.locator('.author-row').all();
+        assert.equal(rows.length, 2);
+        for (const row of rows) {
+          await row.scrollIntoViewIfNeeded();
+          const metrics = await row.evaluate((row, selector) => {
+            const buttons = [...row.querySelectorAll(selector)];
+            const layout = () => {
+              const name = row.querySelector('[data-testid="User-Name"]').getBoundingClientRect();
+              const profile = row.parentElement.querySelector('[data-xfc-inline-profile]').getBoundingClientRect();
+              const offsets = [...row.querySelectorAll('[data-testid="caret"], [aria-label="Grok"]')].map(icon => {
+                const box = icon.getBoundingClientRect();
+                return box.top + box.height / 2 - name.top - name.height / 2;
+              });
+              return { height: row.offsetHeight, gap: profile.top - name.bottom, offsets };
+            };
+            const enabled = layout();
+            const styles = buttons.map(button => button.style.cssText);
+            buttons.forEach(button => button.style.setProperty('display', 'none', 'important'));
+            const disabled = layout();
+            buttons.forEach((button, index) => { button.style.cssText = styles[index]; });
+            const reachable = buttons.every(button => {
+              const box = button.getBoundingClientRect();
+              return box.width === 30 && box.height === 30 && button.tabIndex === 0 && button.ariaLabel
+                && [1, 15, 29].every(y => button.contains(document.elementFromPoint(box.left + 15, box.top + y)));
+            });
+            return { enabled, disabled, reachable, count: buttons.length };
+          }, actions);
+          assert.equal(metrics.count, 2);
+          assert.equal(metrics.disabled.height, 20);
+          assert.deepEqual(metrics.enabled, metrics.disabled);
+          assert.ok(metrics.reachable);
+        }
+      }
+    }
+    await page.evaluate(() => { document.body.removeAttribute('style'); });
+    await page.setViewportSize({ width: 1100, height: 850 });
+    check('author-row', 'Both action pairs preserve native geometry and 30px hit targets on narrow and wide, light and dark timelines');
     await page.locator('#tab-following').click();
     await page.waitForFunction(() => !document.querySelector('[data-xfc-not-interested]'));
     assert.equal(await page.locator('#tweet-followed [data-xfc-block]').count(), 1);

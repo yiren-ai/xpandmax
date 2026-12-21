@@ -6,7 +6,7 @@
     '未开启': 'Off',
     '总开关': 'Turn XPand on or off',
     'XPand 已停用': 'XPand is off.',
-    '若 X 页面没有变化，请先保存草稿再刷新。': 'If X looks unchanged, save drafts and refresh.',
+    '如果 X 页面没有变化，请在新标签页打开 X，或保存草稿后刷新 X 页面。': 'If X looks unchanged, open X in a new tab or save your drafts and refresh X.',
     '在 X 上连接更大的世界': 'Connect with a bigger world on X',
     '看清信息流背后的人，少被噪音打扰。': 'Know the people behind your feed. Skip the noise.',
     '信息增强': 'More context',

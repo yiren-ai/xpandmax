@@ -306,7 +306,8 @@ test('弹窗屏蔽垃圾帖旁显示生效词数，默认词与存储变化一�
 });
 
 test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保存草稿后刷新', async () => {
-  for (const connected of [true, false]) {
+  for (const scenario of ['normal-X', 'old-X', 'other-site', 'restricted']) {
+    const connected = scenario === 'normal-X';
     const popup = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), { runScripts: 'outside-only' });
     const page = new JSDOM('<textarea>draft</textarea>', { url: 'https://x.com/home', runScripts: 'outside-only' });
     const calls = [];
@@ -318,9 +319,14 @@ test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保�
         onChanged: { addListener() {} }
       },
       tabs: {
-        async query(options) { calls.push(options); return [{ id: 42 }]; },
+        async query(options) {
+          calls.push(options);
+          return [{ id: 42, get url() { throw new Error('Do not read tab URLs'); } }];
+        },
         async sendMessage(id, message, options) {
           calls.push([id, message, options]);
+          if (scenario === 'restricted') throw new Error('Cannot access this page');
+          if (scenario === 'other-site') return undefined;
           if (!connected) throw new Error('Receiving end does not exist');
           let result;
           respond(message, { id: 'xpand' }, value => { result = value; });
@@ -338,7 +344,8 @@ test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保�
       ]);
       const tip = popup.window.document.getElementById('refresh-tip');
       assert.equal(tip.hidden, connected);
-      assert.match(tip.textContent, /保存草稿.*刷新/);
+      assert.match(tip.textContent, /^如果 X 页面没有变化，.*新标签页打开 X.*保存草稿.*刷新 X 页面。$/);
+      assert.doesNotMatch(tip.textContent, /异常|故障|刷新当前/);
       const power = popup.window.document.getElementById('extension-enabled');
       power.click();
       assert.equal(tip.hidden, connected);

@@ -74,6 +74,7 @@ test('点 English 后记住选择；英文弹窗整页切换，动态文字和�
     assert.equal(w.xpandmaxI18n.lang, 'en');
     assert.equal($('lang-switch').textContent, '中文');
     assert.equal(w.document.documentElement.lang, 'en');
+    assert.match($('refresh-tip').textContent, /^If X .*new tab.*save.*draft.*refresh X\.$/);
     assert.deepEqual(leftoverChinese(w.document), []);
     assert.equal(w.document.querySelector('.tagline').textContent, 'Connect with a bigger world on X');
     assert.deepEqual([...w.document.querySelectorAll('.section-title')].map(node => node.textContent), ['More context', 'Less noise']);

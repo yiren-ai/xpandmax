@@ -195,6 +195,57 @@ test('主帖和引用都缺作者标记时分别匹配，时间不一致时移�
   } finally { dom.window.close(); }
 });
 
+test('翻译包裹账号后，已渲染及重新挂载的引用卡仍按完整账号匹配', async () => {
+  const { dom, w, main } = setup(`<article>${author('Alice')}<div role="link">${author('Bob', false)}</div></article>`);
+  try {
+    send(w, [{ handle: 'Alice', count: 111 }, { handle: 'Bob', count: 222 }, { handle: 'Carol', count: 333 }]);
+    const check = async expected => {
+      await tick();
+      assert.deepEqual([...main.querySelectorAll('[data-xfc-inline-profile]')].map(n => n.dataset.xfcHandle), expected);
+    };
+    await check(['alice', 'bob']);
+    const account = main.querySelector('[role="link"] span');
+    account.innerHTML = '<font><font>@Bob</font></font>';
+    await check(['alice', 'bob']);
+    const quote = main.querySelector('[role="link"]');
+    quote.innerHTML = author('Carol', false).replace('@Carol', '<font><font>@Carol</font></font>').replace('1h', '2米');
+    await check(['alice', 'carol']);
+    const handle = quote.querySelector('span');
+    handle.innerHTML = '提到 <font>@Carol</font>';
+    await check(['alice']);
+    handle.innerHTML = '<font>@Carol</font><font>@Bob</font>';
+    await check(['alice']);
+    handle.innerHTML = '<font>@Carol</font>';
+    handle.insertAdjacentHTML('afterend', '<span>@Bob</span>');
+    await check(['alice']);
+    handle.nextElementSibling.remove();
+    handle.textContent = '@Bob';
+    await check(['alice', 'bob']);
+  } finally { dom.window.close(); }
+});
+
+test('缺少作者标记且账号已被翻译包裹时，引用卡和流速仍需分别核对账号和时间', async () => {
+  const createdAt = Date.now() - 3600000;
+  const { dom, w, main } = setupUnmarked(`<article>
+    <div><a href="/Alice">Alice</a><a href="/Alice/status/1"><time>2米</time></a></div>
+    <div role="link"><div><div>Bob</div>
+      <div><span><font><font>@Bob</font></font></span><div><time datetime="${new Date(createdAt).toISOString()}">3米</time></div></div>
+    </div></div></article>`);
+  try {
+    const common = { valid: true, createdAt, observedAt: Date.now() };
+    w.postMessage({ channel, type: 'tweets', tweets: [
+      { ...common, id: '1', authorHandle: 'alice', views: 1200, quotedId: '2' },
+      { ...common, id: '2', authorHandle: 'bob', views: 3500 }
+    ] });
+    await tick();
+    assert.equal(main.querySelector('[data-xfc-layout="quote"]')?.dataset.xfcHandle, 'bob');
+    assert.equal(main.querySelectorAll('[data-xfc-velocity]').length, 2);
+    main.querySelector('time[datetime]').dateTime = new Date(createdAt - 1000).toISOString();
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-velocity]').length, 1);
+  } finally { dom.window.close(); }
+});
+
 test('首页原帖、无链接的引用帖分别映射作者，正文提及不添加标签', async () => {
   const { dom, w, main } = setup(`<article>${author('Alice')}<p><a href="/Carol">@Carol</a></p><div role="link">${author('Bob', false)}</div></article>`);
   try {

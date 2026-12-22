@@ -40,6 +40,19 @@
     status.title = text;
   }
 
+  // 已打开的页面在安装后可能没有内容脚本，升级后也可能仍在用旧设置。
+  // 只询问当前标签页的顶层脚本，不读网址、不刷新页面。
+  async function checkConnection() {
+    if (!chrome.tabs?.query || !chrome.tabs.sendMessage) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!Number.isInteger(tab?.id)) return;
+      if (await chrome.tabs.sendMessage(tab.id, { type: 'xpandmax:settings-ping' }, { frameId: 0 }) === true) return;
+    } catch { /* 未注入、旧标签页和非 X 页面都可能没有接收方。 */ }
+    $('refresh-tip').hidden = false;
+  }
+  checkConnection();
+
   function syncPower() {
     const on = power.checked;
     document.body.classList.toggle('is-off', !on);

@@ -1,4 +1,5 @@
 // Dedicated test Chromium. Never opens or reuses a personal browser profile.
+import { checkLegacyPicker } from '../tests/browser/legacy-special.mjs';
 import { checkWebLayouts } from '../tests/browser/x-web.mjs';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -116,6 +117,7 @@ try {
       if (requestURL.protocol === 'chrome-extension:') return route.continue();
       unexpected.push(requestURL.origin + requestURL.pathname); return route.abort();
     });
+    await checkLegacyPicker(context, check);
     await checkWebLayouts(context, check, html, tweet);
     const page = await context.newPage();
     const errors = []; page.on('pageerror', error => errors.push(error.message));

@@ -436,7 +436,7 @@
     const variables = parseJsonSafe(body)?.variables;
     const listId = numericId(variables?.listId);
     const userId = numericId(variables?.userId);
-    if (listId && userId) return { listId, userId };
+    return { listId, userId };
   }
 
   function consumeLists(json, url, ids, now) {
@@ -470,7 +470,9 @@
       const lists = Array.isArray(rows) ? rows.map(row => parseListObject(row?.list, true)).filter(Boolean)
         : extractListsFromTree(json);
       for (const list of lists) mergeOwnedList(list, now);
-      const targetUserId = numericId(vars?.userId ?? vars?.isListMemberTargetUserId);
+      // Legacy userId identifies the viewer. Only the new slice uses it for the member.
+      const targetUserId = numericId(operation !== 'ListOwnerships' && Array.isArray(rows)
+        ? vars?.userId : vars?.isListMemberTargetUserId);
       publishLists({ kind: isOwnerships ? 'ownerships' : 'management', lists, targetUserId, observedAt: now });
     }
 
@@ -485,15 +487,16 @@
     }
 
     const root = data?.list_by_rest_id_v2;
-    const listId = numericId(vars?.listId ?? vars?.rest_id ?? root?.rest_id);
-    if (listId && (!root?.rest_id || root.rest_id === listId)) {
-      const members = root?.members_timeline ?? (operation === 'ListMembers' && !root ? json : null);
+    const legacyMembers = operation === 'ListMembers';
+    const listId = numericId(vars?.listId ?? vars?.rest_id ?? (legacyMembers ? null : root?.rest_id));
+    if (listId && (legacyMembers || !root?.rest_id || root.rest_id === listId)) {
+      const members = legacyMembers ? json : root?.members_timeline;
       if (members) {
         const { handles, hasBottomCursor } = extractListMemberHandles(members);
-        // A partial or unfamiliar shape must not clear existing members.
-        const complete = !json.errors?.length && !vars?.cursor && !hasBottomCursor
-          && (!root || (!!vars && handles.length > 0));
-        if (handles.length || complete) {
+        // ListMembers reports pagination independently of optional field errors.
+        const complete = !vars?.cursor && !hasBottomCursor
+          && (legacyMembers || (!json.errors?.length && !!vars && handles.length > 0));
+        if (legacyMembers || handles.length) {
           rememberListMembers(listId, handles, complete, now);
           publishLists({ kind: 'members', listId, handles, complete, observedAt: now });
         }
@@ -507,24 +510,28 @@
     }
 
     const action = memberOps.get(operation);
-    if (!action || !ids) return;
+    if (!action) return;
+    if (operation === 'ListAddMember' || operation === 'ListRemoveMember') {
+      // 1.0.6 accepts a returned list despite errors on nested optional fields.
+      const list = parseListObject(data?.list);
+      const fatal = Array.isArray(json.errors)
+        && json.errors.some(err => !Array.isArray(err?.path) || err.path.length <= 1);
+      const ok = !fatal && Boolean(list || (!json.errors?.length && data));
+      if (list) mergeOwnedList(list, now);
+      publishLists({ kind: 'member-mutation', action, listId: list?.id || ids?.listId || '',
+        userId: ids?.userId || '', list: list || undefined, ok, observedAt: now });
+      return;
+    }
+    if (!ids?.listId || !ids.userId) return;
     const noErrors = json.errors == null || (Array.isArray(json.errors) && json.errors.length === 0);
     let ok = false;
-    let list;
     if (data && Object.hasOwn(data, 'list_member_add_v4')) {
       ok = action === 'add' && noErrors && data.list_member_add_v4?.__typename === 'AddListMemberSuccessResult';
     } else if (data && Object.hasOwn(data, 'list_member_remove_v3')) {
       const removed = data.list_member_remove_v3;
       ok = action === 'remove' && noErrors && !!removed && typeof removed === 'object' && !Array.isArray(removed);
-    } else if (operation === 'ListAddMember' || operation === 'ListRemoveMember') {
-      // Legacy data.list can succeed independently of optional banner decoding.
-      list = parseListObject(data?.list);
-      const bannerOnly = Array.isArray(json.errors) && json.errors.every(err =>
-        err?.path?.[0] === 'list' && err.path[1] === 'default_banner_media_results');
-      ok = list?.id === ids.listId && (noErrors || bannerOnly);
-      if (ok) mergeOwnedList(list, now);
     }
-    publishLists({ kind: 'member-mutation', action, ...ids, list: list || undefined, ok, observedAt: now });
+    publishLists({ kind: 'member-mutation', action, ...ids, ok, observedAt: now });
   }
 
   function consume(json, url, startedAt, ids = null) {

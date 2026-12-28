@@ -246,3 +246,41 @@ for (const [op, field] of [['followersQuery', 'followers_timeline'], ['following
     assert.equal(messages[0].users[0].count, 20);
   });
 }
+
+const legacyListUrl = (name, params = {}) => 'https://x.com/i/api/graphql/sample/' + name
+  + '?variables=' + encodeURIComponent(JSON.stringify(params));
+
+test('legacy ownerships never substitutes the viewer for the target, including missing target', async t => {
+  const { w, messages } = setup(t);
+  const json = { data: { user: { result: { timeline: [] } } } };
+  await w.fetch(legacyListUrl('ListOwnerships', { userId: '8081', isListMemberTargetUserId: '8082' }), { json });
+  await w.fetch(legacyListUrl('ListOwnerships', { userId: '8081' }), { json });
+  await wait();
+  assert.deepEqual(messages.map(m => m.targetUserId), ['8082', '']);
+});
+
+for (const op of ['ListAddMember', 'ListRemoveMember']) {
+  test(op + ' preserves 1.0.6 nested error, root failure and missing body semantics', async t => {
+    const { w, messages } = setup(t);
+    const list = { id_str: '321', mode: 'Private', name: 'Mock' };
+    for (const path of [['list', 'unrelated'], ['list'], undefined]) {
+      await w.fetch(legacyListUrl(op), { json: { data: { list }, errors: [{ path }] }, body });
+    }
+    await w.fetch(legacyListUrl(op), { json: { data: { list } } });
+    await wait();
+    const results = messages.filter(m => m.kind === 'member-mutation');
+    assert.deepEqual(results.map(m => m.ok), [true, false, false, true]);
+    assert.equal(results[3].listId, '321');
+  });
+}
+
+test('legacy ListMembers completes despite optional field errors, except with a cursor', async t => {
+  const { w, messages } = setup(t);
+  const url = legacyListUrl('ListMembers', { listId: '321' });
+  const errors = [{ path: ['list', 'optional'] }];
+  await w.fetch(url, { json: { data: {}, errors } });
+  await w.fetch(legacyListUrl('ListMembers', { listId: '321', cursor: 'two' }), { json: { data: {}, errors } });
+  await w.fetch(url, { json: { data: { cursorType: 'Bottom', value: 'next' }, errors } });
+  await wait();
+  assert.deepEqual(messages.filter(m => m.kind === 'members').map(m => m.complete), [true, false, false]);
+});

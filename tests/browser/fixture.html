@@ -94,8 +94,8 @@ shareButton.onclick = () => {
   }
   document.body.append(menu);
 };
-document.querySelector('[data-testid="caret"]').onclick = () => {
-  const caret = document.querySelector('[data-testid="caret"]');
+document.querySelector('[data-testid="caret"]').onclick = event => {
+  const caret = event.currentTarget;
   const existing = document.querySelector('[role="menu"]');
   if (existing) { existing.remove(); caret.setAttribute('aria-expanded', 'false'); return; }
   caret.setAttribute('aria-expanded', 'true');

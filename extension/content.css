@@ -906,6 +906,7 @@
     flex-basis: 100%;
     margin-inline-end: 0;
   }
+  [role="group"] > [data-engagement-action],
   [role="group"] > :has(> button[data-testid]) { flex-basis: auto !important; }
   [data-xfc-follow-slot] {
     flex: 0 0 auto !important;
@@ -989,6 +990,11 @@
 [data-xfc-signal="saved"][data-xfc-theme="dark"] {
   color: #34d399;
   background: rgba(52, 211, 153, .16);
+}
+[data-article-part][data-xfc-article-translated],
+[data-article-part="body"] [data-xfc-article-translated] {
+  font-size: 0 !important;
+  line-height: 0 !important;
 }
 [data-xfc-article-text] { display: none !important; }
 [data-xfc-article-translated] > [data-xfc-article-text] {

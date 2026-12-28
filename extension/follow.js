@@ -66,6 +66,8 @@
   }
 
   function primaryCaret(article) {
+    const post = globalThis.xpandmaxWebPost?.(article);
+    if (post) return post.caret;
     if (!article) return null;
     return [...article.querySelectorAll('[data-testid="caret"]')].find(node => {
       if (owningTweetArticle(node) !== article) return false;
@@ -179,6 +181,9 @@
   }
 
   function resolveContext({ button, details, handle }) {
+    const post = globalThis.xpandmaxWebPost?.(owningTweetArticle(button));
+    if (post) return post.caret && post.handle === handle
+      ? { article: owningTweetArticle(button), header: post.header, caret: post.caret } : null;
     const header = details?.closest('[data-testid="User-Name"], [data-testid="UserName"]')
       || details?.closest('[data-xfc-inline-host]')?.querySelector('[data-testid="User-Name"], [data-testid="UserName"]')
       || owningTweetArticle(button)?.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');

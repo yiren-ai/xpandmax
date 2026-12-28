@@ -111,6 +111,8 @@
   }
 
   function tweetIdFor(group, article) {
+    const post = globalThis.xpandmaxWebPost?.(article);
+    if (post) return post.id;
     for (const link of group.querySelectorAll('a[href*="/status/"]')) {
       const id = statusId(link.getAttribute('href'));
       if (id) return id;
@@ -127,7 +129,8 @@
   // 数据缺失时退回读取页面上已显示的正文；长帖可能只有折叠前的部分。
   function fromDom(article, id) {
     const record = { id, text: '', observedAt: Date.now(), fromDom: true };
-    const header = [...article.querySelectorAll('[data-testid="User-Name"], [data-testid="UserName"]')].find(node => !insideQuote(node, article));
+    const post = globalThis.xpandmaxWebPost?.(article);
+    const header = post?.header || [...article.querySelectorAll('[data-testid="User-Name"], [data-testid="UserName"]')].find(node => !insideQuote(node, article));
     for (const link of header?.querySelectorAll('a[href]') || []) {
       const handle = link.getAttribute('href').match(/^\/([a-zA-Z0-9_]{1,15})$/)?.[1];
       if (!handle) continue;
@@ -139,17 +142,18 @@
     const time = [...article.querySelectorAll('time[datetime]')].find(node => !insideQuote(node, article));
     const createdAt = Date.parse(time?.getAttribute('datetime'));
     if (Number.isFinite(createdAt)) record.createdAt = createdAt;
-    const body = [...article.querySelectorAll('[data-testid="tweetText"]')].find(node => !insideQuote(node, article));
+    const body = post?.body || [...article.querySelectorAll('[data-testid="tweetText"]')].find(node => !insideQuote(node, article));
     if (body) {
       const copy = body.cloneNode(true);
       for (const img of copy.querySelectorAll('img[alt]')) img.replaceWith(img.getAttribute('alt'));
       for (const link of copy.querySelectorAll('a[href^="https://t.co/"]')) link.textContent = link.getAttribute('href');
       record.text = copy.textContent.replace(/[ \t]+$/gm, '').trim().slice(0, MAX_TEXT);
     }
-    const photos = [...article.querySelectorAll('[data-testid="tweetPhoto"] img[src]')]
+    const photos = [...article.querySelectorAll('[data-testid="tweetPhoto"] img[src], [data-engagement-action="media"] img[src]')]
       .filter(img => !insideQuote(img, article)).map(img => httpUrl(img.getAttribute('src'))).filter(Boolean);
     if (photos.length) record.media = photos.slice(0, 10).map(url => ({ kind: 'photo', url }));
-    record.truncated = Boolean([...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].find(node => !insideQuote(node, article)));
+    record.truncated = Boolean(post?.body?.closest('div[lang]')?.querySelector('button[lang]')
+      || [...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].find(node => !insideQuote(node, article)));
     return record;
   }
 
@@ -197,6 +201,8 @@
     const group = button?.closest('[role="group"]');
     const article = group?.closest('article');
     if (!article || /retweet/i.test(button.getAttribute('data-testid') || '')) return null;
+    const action = button.closest('[data-engagement-action]');
+    if (action) return action.dataset.engagementAction === 'share' ? { button, group, article } : null;
     // X 的分享按钮没有 testid：取帖子操作栏里最后一个带菜单的按钮（转帖除外）。
     const menuButtons = [...group.querySelectorAll('button[aria-haspopup="menu"]')]
       .filter(node => !/retweet/i.test(node.getAttribute('data-testid') || ''));

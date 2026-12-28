@@ -458,6 +458,7 @@ try {
 } catch (error) {
   if (report.status !== 'blocked') report.status = 'failed';
   report.error = error.message;
+  if (!live) console.error(error.stack);
   process.exitCode = report.status === 'blocked' ? 2 : 1;
 } finally {
   await context?.close();

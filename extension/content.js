@@ -222,6 +222,62 @@
     return [...handles][0];
   }
 
+  // X web uses an opaque React ID prefix, not the post ID. Pair fields in
+  // the same article and verify the permalink against its author. In particular,
+  // a nested embedded post must never supply the outer post's menu or ID.
+  function webPost(article) {
+    if (!article) return null;
+    const own = node => node.closest('article') === article && !node.closest('[data-xfc-inline-profile], [id$="-text"]');
+    const frame = article.closest('[role="link"][data-slot="embedded-tweet-frame"][data-href]');
+    let headers = [...article.querySelectorAll('[id$="-author"]')].filter(own);
+    const detail = !headers.length && !frame && /^\/\w{1,15}\/status\/\d+\/?$/.test(location.pathname);
+    // Focal posts and the nested article in an embedded card omit the IDs.
+    if (!headers.length && (detail || frame)) {
+      headers = [...article.querySelectorAll('[data-anchor-to-hovered-child]')].filter(own);
+    }
+    if (headers.length !== 1) return null;
+    const header = headers[0];
+    const prefix = header.id.endsWith('-author') && header.id.slice(0, -7);
+    const field = suffix => {
+      const node = prefix && document.getElementById(prefix + suffix);
+      return node && node.closest('article') === article ? node : null;
+    };
+    const time = field('-time');
+    const samePost = detail ? [...article.querySelectorAll('a[data-base-ui-tooltip-trigger][href]')]
+      .filter(node => own(node) && node.origin === location.origin && node.pathname === location.pathname
+        && !node.closest('div[lang]')) : [];
+    const href = frame?.getAttribute('data-href') ?? (detail ? samePost[0]?.getAttribute('href')
+      : time?.matches('a[href]') && own(time) && time.getAttribute('href'));
+    if (!href) return null;
+    let url;
+    try { url = new URL(href, location.href); } catch { return null; }
+    const match = url.pathname.match(/^\/(\w{1,15})\/status\/(\d{1,25})(?:\/history)?\/?$/);
+    if (url.origin !== location.origin || !match) return null;
+    const handle = match[1].toLowerCase();
+    if (RESERVED_PROFILE_PATHS.has(handle)) return null;
+    const profile = profileLink(header);
+    if (profile && profile.handle !== handle) return null;
+    if (!profile && !(frame && [...header.querySelectorAll('span,div')].some(
+      node => node.textContent.trim().toLowerCase() === '@' + handle))) return null;
+    const row = header.closest('[class*="@container/post"]');
+    if (detail && !row) return null;
+    const container = detail || frame ? header.parentElement : row && own(row) ? row : header;
+    if (container === article || !own(container)) return null;
+    const link = time || (frame && container.querySelector('span[data-base-ui-tooltip-trigger]'));
+    const body = field('-text') || (detail || frame ? [...article.querySelectorAll('div[lang]')].find(own) : null);
+    const nativeViews = samePost.some(node => /views?|查看|浏览|次观看/i.test(node.textContent));
+    const menus = frame ? [] : [...container.querySelectorAll('button[aria-label]')].filter(node =>
+      own(node) && !node.closest('[role="group"]') && /^(?:More|更多|更多选项)$/i.test(node.getAttribute('aria-label')));
+    return { header, handle, id: match[2], row: container, link, body, nativeViews,
+      quote: !!frame, caret: menus.length === 1 ? menus[0] : null };
+  }
+  globalThis.xpandmaxWebPost = webPost;
+
+  function viewer() {
+    const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]');
+    return link?.getAttribute('href')?.match(/^\/(\w{1,15})\/?$/)?.[1].toLowerCase();
+  }
+
   // X can omit the author test ID. Require a timestamp permalink and a matching
   // profile link in the same post. Never infer an author from body mentions.
   function fallbackAuthors() {
@@ -231,6 +287,12 @@
       const own = node => node.closest('article') === article
         && !article.contains(node.closest('[role="link"], [data-testid="tweetText"], [data-xfc-inline-profile]'));
       if ([...article.querySelectorAll(AUTHOR)].some(own)) continue;
+      const post = webPost(article);
+      if (post) {
+        primary.set(article, post);
+        extra.set(post.header, post.handle);
+        continue;
+      }
       const links = [...article.querySelectorAll('a[href*="/status/"] time')]
         .map(time => time.closest('a')).filter(link => own(link.parentElement));
       if (links.length !== 1) continue;
@@ -545,7 +607,7 @@
   }
 
   function findLikeSlots(article) {
-    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"]')];
+    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"], [data-engagement-action="like"] button')];
     const seen = new Set();
     const slots = [];
     for (const button of likes) {
@@ -630,7 +692,20 @@
     const theme = pageTheme();
     const now = Date.now();
     const targets = [];
+    const inferred = fallbackAuthors();
     if (enabled) {
+      const handle = currentProfilePageHandle();
+      if (handle && !document.querySelector('[data-testid="primaryColumn"]')) {
+        // Match both the profile's own follower link and its full account label.
+        for (const link of document.querySelectorAll('main a[href$="/verified_followers"], main a[href$="/followers"]')) {
+          if (link.closest('article') || link.origin !== location.origin || link.pathname.split('/')[1]?.toLowerCase() !== handle) continue;
+          const section = link.parentElement?.parentElement;
+          const title = section?.querySelector('h1');
+          if (!title || ![...section.querySelectorAll('span[dir="ltr"]')].some(n => n.textContent.trim().toLowerCase() === '@' + handle)) continue;
+          targets.push({ root: section, anchor: title, handle, mode: 'after' });
+          break;
+        }
+      }
       for (const cell of document.querySelectorAll('[data-testid="UserCell"]')) {
         const profile = profileLink(cell);
         if (profile) targets.push({ root: cell, anchor: profile.link, handle: profile.handle, mode: 'after' });
@@ -640,7 +715,7 @@
         const profile = authorHeader(header);
         if (profile) targets.push({ root: header, ...profile });
       }
-      for (const [header, handle] of fallbackAuthors().extra) {
+      for (const [header, handle] of inferred.extra) {
         targets.push({ root: header, handle, mode: 'append' });
       }
     }
@@ -666,9 +741,12 @@
       if (inline) {
         if (!hasAnyData) continue;
         const article = profile.root.closest('article');
-        const isQuote = Boolean(profile.root.closest('[role="link"]') && article?.contains(profile.root.closest('[role="link"]')));
-        const host = resolveInlineHost(profile.root, article, isQuote);
+        const post = inferred.primary.get(article);
+        const isQuote = post?.quote || Boolean(profile.root.closest('[role="link"]') && article?.contains(profile.root.closest('[role="link"]')));
+        const row = post?.header === profile.root && post.row;
+        const host = row ? row.parentElement : resolveInlineHost(profile.root, article, isQuote);
         const details = part(host, 'data-xfc-inline-profile', 'div');
+        if (row && row.nextElementSibling !== details) row.after(details);
         if (details.dataset.xfcHandle !== profile.handle) {
           if (expandedProfile === details) expandedProfile = null;
           delete details.dataset.xfcShowOriginal;
@@ -735,12 +813,12 @@
           && !window.xpandmaxSpecialFollow?.isViewingBoundListTimeline?.();
         setOptionalPart(countToggle, 'data-xfc-special-pill', showSpecialPill ? tr('★ 特别关注') : '');
 
-        const primaryHeader = article.querySelector(AUTHOR);
-        const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
-        const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
+        const primaryHeader = post?.row ? post.header : article.querySelector(AUTHOR);
+        const ownHandle = viewer();
         const followState = window.xpandmaxFollow?.state(profile.handle);
         const isPrimaryAuthor = !isQuote && primaryHeader === profile.root;
-        const canManageFollow = isPrimaryAuthor && !!primaryArticleCaret(article)
+        const canManageFollow = isPrimaryAuthor && !!primaryArticleCaret(article, post)
+          && (!post?.row || (ownHandle && !promotedTweets.has(post.id)))
           && profile.handle !== ownHandle && !record.followBlocked
           && ((record.following === false && !record.followRequestSent) || record.following === true || !!followState);
         let inlineFollow = null;
@@ -940,9 +1018,9 @@
     )) {
       clearUnfollowConfirm(false);
     }
-    renderNotInterested(theme, now);
-    renderBlock(theme, now);
-    renderSpecialFollow(theme, now);
+    renderNotInterested(theme, now, inferred.primary);
+    renderBlock(theme, now, inferred.primary);
+    renderSpecialFollow(theme, now, inferred.primary);
     if (expandedProfile && !liveProfiles.has(expandedProfile)) expandedProfile = null;
     if (previewAnchor) {
       if (previewAnchor.isConnected) showPreview(previewAnchor);
@@ -962,7 +1040,8 @@
     return '';
   }
 
-  function primaryArticleCaret(article) {
+  function primaryArticleCaret(article, post) {
+    if (post?.row) return post.caret;
     return [...article.querySelectorAll('[data-testid="caret"]')].find(node => {
       if (owningTweetArticle(node) !== article) return false;
       const quote = node.closest('[role="link"]');
@@ -1008,15 +1087,16 @@
     }
   }
 
-  function renderNotInterested(theme, now) {
+  function renderNotInterested(theme, now, primary) {
     for (const [id, at] of promotedTweets) if (now - at >= TTL) promotedTweets.delete(id);
     const enabled = document.documentElement?.getAttribute('data-xfc-show-not-interested') !== 'false';
     const liveButtons = new Set();
     if (enabled && window.xpandmaxNotInterested?.isForYouTimeline?.()) {
-      const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
-      const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
+      const ownHandle = viewer();
       for (const article of document.querySelectorAll('article')) {
-        const primaryHeader = article.querySelector(AUTHOR);
+        const post = primary.get(article);
+        if (post?.quote || (post?.row && !ownHandle)) continue;
+        const primaryHeader = post?.row ? post.header : article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
@@ -1025,9 +1105,9 @@
         const record = profileData(profile.handle);
         if (record.following !== false || record.followRequestSent || record.followBlocked) continue;
         if (article.closest('[data-testid="placementTracking"]')) continue;
-        const tweetId = primaryTweetId(article, primaryHeader);
+        const tweetId = post?.id || primaryTweetId(article, primaryHeader);
         if (!tweetId || promotedTweets.has(tweetId)) continue;
-        const caret = primaryArticleCaret(article);
+        const caret = primaryArticleCaret(article, post);
         if (!caret) continue;
         const postKey = tweetId;
         const state = window.xpandmaxNotInterested.state(article, postKey);
@@ -1062,16 +1142,17 @@
     });
   }
 
-  function renderBlock(theme, now) {
+  function renderBlock(theme, now, primary) {
     for (const [id, at] of promotedTweets) if (now - at >= TTL) promotedTweets.delete(id);
     const enabled = document.documentElement?.getAttribute('data-xfc-show-author-profile') !== 'false';
     const liveBlocks = new Set();
     if (enabled) {
-      const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
-      const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
+      const ownHandle = viewer();
       for (const article of document.querySelectorAll('article')) {
         if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
-        const primaryHeader = article.querySelector(AUTHOR);
+        const post = primary.get(article);
+        if (post?.quote || (post?.row && !ownHandle)) continue;
+        const primaryHeader = post?.row ? post.header : article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
@@ -1083,9 +1164,9 @@
         if (record.following !== true || record.followBlocked) continue;
         if (followState?.status === 'unfollowed' || blockState?.status === 'blocked') continue;
         if (article.closest('[data-testid="placementTracking"]')) continue;
-        const tweetId = primaryTweetId(article, primaryHeader);
+        const tweetId = post?.id || primaryTweetId(article, primaryHeader);
         if (tweetId && promotedTweets.has(tweetId)) continue;
-        const caret = primaryArticleCaret(article);
+        const caret = primaryArticleCaret(article, post);
         if (!caret) continue;
         let button = [...article.querySelectorAll('[data-xfc-block]')].find(node => {
           if (owningTweetArticle(node) !== article) return false;
@@ -1128,7 +1209,7 @@
     return RESERVED_PROFILE_PATHS.has(candidate) ? '' : candidate;
   }
 
-  function renderSpecialFollow(theme, now) {
+  function renderSpecialFollow(theme, now, primary) {
     const specialFollow = window.xpandmaxSpecialFollow;
     if (!specialFollow) return;
     specialFollow.syncHomeTabOrder?.();
@@ -1138,8 +1219,7 @@
     const liveButtons = new Set();
     const liveArticles = new Set();
     if (enabled) {
-      const ownLink = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
-      const ownHandle = ownLink?.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
+      const ownHandle = viewer();
       const bound = specialFollow.getBoundList?.();
       const viewingList = Boolean(specialFollow.isViewingBoundListTimeline?.());
 
@@ -1171,14 +1251,16 @@
 
       for (const article of document.querySelectorAll('article')) {
         if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
-        const primaryHeader = article.querySelector(AUTHOR);
+        const post = primary.get(article);
+        if (post?.quote || (post?.row && !ownHandle)) continue;
+        const primaryHeader = post?.row ? post.header : article.querySelector(AUTHOR);
         if (!primaryHeader) continue;
         const quote = primaryHeader.closest('[role="link"]');
         if (quote && article.contains(quote)) continue;
         const profile = authorHeader(primaryHeader);
         if (!profile || !profile.handle || profile.handle === ownHandle) continue;
         if (article.closest('[data-testid="placementTracking"]')) continue;
-        const tweetId = primaryTweetId(article, primaryHeader);
+        const tweetId = post?.id || primaryTweetId(article, primaryHeader);
         if (tweetId && promotedTweets.has(tweetId)) continue;
 
         const starred = Boolean(specialFollow.isMember?.(profile.handle));
@@ -1196,7 +1278,7 @@
           liveArticles.add(article);
         }
 
-        const caret = primaryArticleCaret(article);
+        const caret = primaryArticleCaret(article, post);
         if (!caret) continue;
         let button = [...article.querySelectorAll('[data-xfc-special-follow]')].find(node => {
           if (owningTweetArticle(node) !== article) return false;
@@ -1451,7 +1533,7 @@
   const observer = new MutationObserver(mutations => { if (relevant(mutations)) schedule(true); });
   observer.observe(document, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['href', 'data-testid', 'class', 'style', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
+    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
   });
   paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);

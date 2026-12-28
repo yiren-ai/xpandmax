@@ -4,14 +4,14 @@ const modern = `<nav><a aria-label="Profile" href="/fixture_me">Profile</a></nav
 <main><div role="tablist"><button role="tab" aria-selected="true">For you</button></div>
 <article>
 <div class="@container/post" style="display:flex">
-  <div id="101-author"><a href="/fixture_author">测试作者</a></div>
-  <a id="101-time" href="/fixture_author/status/101">1h</a>
+  <div id="_r_1_-author"><a href="/fixture_author">测试作者</a></div>
+  <a id="_r_1_-time" href="/fixture_author/status/101">1h</a>
   <button aria-label="More" data-slot="xds-menu-trigger">…</button>
 </div>
-<div id="101-text">合成正文</div>
-<div role="group" id="101-counts" style="display:flex">
+<div id="_r_1_-text">合成正文</div>
+<div role="group" id="_r_1_-counts" style="display:flex">
   <div data-engagement-action="like"><button>100</button></div>
-  <button aria-label="Share" aria-haspopup="menu">Share</button>
+  <button data-engagement-action="share" aria-label="Share" aria-haspopup="menu">Share</button>
 </div>
 </article></main>`;
 
@@ -48,11 +48,115 @@ export async function checkWebLayouts(context, check, html, tweet) {
         valid: !!window.received.tweets?.tweets[0]?.valid, text: !!window.received.texts?.texts[0]?.text,
         profile: has('inline-profile'), views: has('views'), velocity: has('velocity'), star: has('special-follow') };
     };
-    await page.waitForFunction(() => document.querySelector('[data-xfc-velocity]') && document.querySelector('[data-xfc-special-follow]'), null, { timeout: 1800 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('[data-xfc-velocity]') && document.querySelector('[data-xfc-special-follow]'));
     const result = await page.evaluate(inspect);
     if (Object.values(result).every(Boolean)) check('x-web-' + name, result);
     else failures.push({ name, ...result });
+    if (name === 'combined') {
+      assert.equal(await page.locator('[data-xfc-views]').textContent(), '6,000');
+      assert.equal(await page.locator('[data-xfc-signal="saved"]').count(), 1);
+      assert.equal(await page.locator('[data-xfc-follow-slot] + [data-xfc-views]').count(), 1);
+      assert.equal(await page.locator('[data-xfc-relation]').textContent(), '关注了你');
+      assert.equal(await page.locator('[id$="-time"] + [data-xfc-velocity-group]').count(), 1);
+      await page.evaluate(() => {
+        document.querySelector('[role="group"]').insertAdjacentHTML('beforeend',
+          '<div data-engagement-action="generic"><button aria-label="6000 Views">6K</button></div>');
+      });
+      await page.waitForFunction(() => !document.querySelector('[data-xfc-views]'));
+      await page.evaluate(() => { document.querySelector('[id$="-time"]').href = '/other/status/101'; });
+      await page.waitForFunction(() => !document.querySelector('[data-xfc-special-follow], [data-xfc-velocity], [data-xfc-inline-profile]'));
+      check('x-web-reuse', 'No duplicate native total or actions left on an inconsistent author/permalink pair');
+    }
     await page.close();
   }
   assert.deepEqual(failures, []);
+  await checkDetail(context, check, next, tweet);
+  await checkControls(context, check);
+}
+
+async function checkDetail(context, check, post, tweet) {
+  const page = await context.newPage();
+  const detail = 'https://x.com/fixture_author/status/101';
+  const quote = tweet('102', 44000, 2);
+  const data = { ...post, quoted_tweet_results: { rest_id: '102', result: quote } };
+  const markup = `<html lang="en"><article><div class="@container/post">
+    <div><div data-anchor-to-hovered-child><a href="/fixture_author">作者</a></div>
+      <button aria-label="More">…</button></div>
+    <div lang="en">Text</div>
+    <div role="link" data-slot="embedded-tweet-frame" data-href="/fixture_quote/status/102">
+      <article><div><div><div data-anchor-to-hovered-child><span>@fixture_quote</span></div>
+        <span><span data-base-ui-tooltip-trigger>2h</span></span></div><div lang="en">Quote</div></div></article>
+    </div>
+    <a href="/fixture_author/status/101" data-base-ui-tooltip-trigger>Yesterday</a>
+    <a href="/fixture_author/status/101" data-base-ui-tooltip-trigger>6,000 Views</a>
+    <div role="group"><div data-engagement-action="like"><button>Like</button></div></div>
+  </div></article></html>`;
+  await page.route(detail, route => route.fulfill({ contentType: 'text/html', body: markup }));
+  await page.route('https://api.x.com/graphql/fixture/TweetDetail', route =>
+    route.fulfill({ headers: { 'Access-Control-Allow-Origin': 'https://x.com' }, json: { data } }));
+  await page.goto(detail);
+  await page.evaluate(() => fetch('https://api.x.com/graphql/fixture/TweetDetail').then(r => r.json()));
+  await page.waitForFunction(() => document.querySelectorAll('[data-xfc-velocity]').length === 2);
+  assert.equal(await page.locator('[data-xfc-layout="card"]').getAttribute('data-xfc-handle'), 'fixture_author');
+  assert.equal(await page.locator('[data-xfc-layout="quote"]').getAttribute('data-xfc-handle'), 'fixture_quote');
+  assert.equal(await page.locator('[data-xfc-views], [data-xfc-special-follow], [data-xfc-follow]').count(), 0);
+  assert.equal(await page.locator('[data-slot] [data-xfc-velocity]').getAttribute('data-tier'), 'viral');
+  await page.close();
+  check('x-web-detail', 'Focal and linkless embedded authors and rates are distinct. No duplicate totals or signed-out controls');
+}
+
+// Reuse the synthetic native menus and list dialog. Replace the author DOM in
+// place so a stale legacy control cannot mask a missing web-client action.
+async function checkControls(context, check) {
+  const page = await context.newPage();
+  await page.goto('https://x.com/home');
+  await page.waitForFunction(() => document.querySelectorAll('[data-xfc-follow]').length === 2);
+  await page.evaluate(() => {
+    const root = document.querySelector('main');
+    root.removeAttribute('data-testid');
+    document.querySelector('[data-testid="AppTabBar_Profile_Link"]').ariaLabel = 'Profile';
+    document.querySelector('article [role="link"]').remove();
+    for (const [i, article] of [...document.querySelectorAll('article')].slice(0, 2).entries()) {
+      const row = article.querySelector('.author-row');
+      row.classList.add('@container/post');
+      const header = row.querySelector('[data-testid="User-Name"]');
+      const time = header.querySelector('time').closest('a');
+      time.textContent = '1h';
+      header.after(time);
+      header.id = 'post' + i + '-author';
+      time.id = 'post' + i + '-time';
+      article.querySelector('p').id = 'post' + i + '-text';
+      article.querySelector('[data-testid="like"]').parentElement.dataset.engagementAction = 'like';
+      article.querySelector('[data-testid="caret"]').ariaLabel = 'More';
+      article.querySelectorAll('[data-xfc-special-follow],[data-xfc-follow],[data-xfc-not-interested]').forEach(n => n.remove());
+    }
+    document.querySelectorAll('[data-testid]').forEach(n => n.removeAttribute('data-testid'));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('[data-xfc-special-follow]').length === 2);
+  assert.equal(await page.locator('#notif-badge').isVisible(), false);
+  assert.equal(await page.locator('#chat-badge').isVisible(), false);
+  assert.equal(await page.title(), 'XpandMax isolated extension test');
+  await page.locator('#share-101').click();
+  await page.locator('[data-xfc-copy-markdown]').click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /fixture_author\/status\/101/);
+  await page.locator('#tab-following').click();
+  await page.waitForFunction(() => !document.querySelector('[data-xfc-not-interested]'));
+  await page.locator('#tab-foryou').click();
+  await page.locator('[data-xfc-not-interested]').click();
+  await page.waitForFunction(() => window.__notInterestedClicks === 1);
+  const followed = page.locator('#tweet-followed');
+  await followed.locator('[data-xfc-special-follow]').click();
+  await page.waitForFunction(() => window.__specialListAddClicks === 1 && document.querySelector('[data-xfc-special-pill]'));
+  await followed.locator('[data-xfc-special-follow]').click();
+  await page.waitForFunction(() => window.__specialListRemoveClicks === 1 && !document.querySelector('[data-xfc-special-pill]'));
+  await followed.locator('[data-xfc-follow]').click();
+  await followed.locator('[data-xfc-follow-state="confirm"]').click();
+  await page.waitForFunction(() => window.__unfollowClicks === 1);
+  await followed.locator('[data-xfc-follow-mode="follow"]').click();
+  await page.waitForFunction(() => window.__followClicks === 1 && document.querySelector('[data-xfc-block]'));
+  await followed.locator('[data-xfc-block]').click();
+  await page.locator('[role="dialog"]').waitFor();
+  assert.equal(await page.evaluate(() => window.__blockConfirmClicks), 0);
+  await page.close();
+  check('x-web-controls', 'Recycled rows without test IDs: unread title and nav, share, For You only, star/unstar, unfollow/follow, block confirmation');
 }

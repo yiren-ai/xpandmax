@@ -70,7 +70,7 @@
   }
 
   function detectViewerHandle() {
-    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href') || '';
+    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]')?.getAttribute('href') || '';
     const match = href.match(/^\/([a-zA-Z0-9_]{1,15})\/?$/);
     return match ? match[1].toLowerCase() : '';
   }
@@ -551,6 +551,8 @@
   }
 
   function primaryCaret(article) {
+    const post = globalThis.xpandmaxWebPost?.(article);
+    if (post) return post.caret;
     if (!article) return null;
     return [...article.querySelectorAll('[data-testid="caret"]')].find(node => {
       if (owningTweetArticle(node) !== article) return false;
@@ -662,7 +664,7 @@
         || document.querySelector('[data-testid="userActions"]');
     } else {
       if (!article?.isConnected) return;
-      header = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
+      header = globalThis.xpandmaxWebPost?.(article)?.header || article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
       if (!header || !headerMatchesHandle(header, handle)) return;
       trigger = primaryCaret(article);
     }

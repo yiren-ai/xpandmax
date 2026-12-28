@@ -211,10 +211,10 @@
   }
   function renderViews(author, record, theme, used, fallback) {
     const article = author.closest('article');
-    if (!article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
+    if (fallback?.quote || fallback?.nativeViews || !article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
     // The detail page may show views next to the timestamp, outside the action bar.
     if (article.querySelector(`a[href*="/status/${record.id}/analytics"]`)) return;
-    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"]')];
+    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"], [data-engagement-action="like"] button')];
     if (!likes.length && fallback) {
       for (const button of article.querySelectorAll('[role="group"] button[aria-label]')) {
         if (/(?:^|。)(?:喜欢|取消喜欢)$|(?:^|\. )(?:Like|Unlike)$/i.test(button.getAttribute('aria-label'))) likes.push(button);
@@ -223,7 +223,10 @@
     for (const like of likes) {
       const bar = like.parentElement.closest('[role="group"]');
       if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))
-        || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"]')) continue;
+        || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"], [data-engagement-action="views"]')) continue;
+      // The web client labels the native view counter as a generic action.
+      if ([...bar.querySelectorAll('[data-engagement-action="generic"] button[aria-label]')]
+        .some(node => /views?|查看|浏览|次观看/i.test(node.getAttribute('aria-label')) && /\d/.test(node.textContent))) continue;
       let anchor = like;
       while (anchor.parentElement !== bar) anchor = anchor.parentElement;
       // content.js owns the slot immediately after Like. Never compete for it.
@@ -269,7 +272,8 @@
       renderViews(author, record, theme, usedViews, fallback);
       const followers = resolveFollowers(record, author, now);
       const time = author.querySelector('time');
-      const timestamp = time?.closest('a') || time?.parentElement;
+      const webTime = fallback?.link && fallback.row.contains(fallback.link) ? fallback.link : null;
+      const timestamp = webTime || time?.closest('a') || time?.parentElement;
       let placement = 'inline';
       let mountParent = null;
       let mountAfter = null;
@@ -287,8 +291,10 @@
           mountParent = author;
         }
       }
-      let group = [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
-        handle ? !node.closest(AUTHOR) : node.closest(AUTHOR) === author);
+      let group = webTime ? webTime.nextElementSibling
+        : [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
+          handle ? !node.closest(AUTHOR) : node.closest(AUTHOR) === author);
+      if (webTime && !group?.hasAttribute('data-xfc-velocity-group')) group = null;
       if (!group) {
         group = document.createElement('span');
         group.setAttribute('data-xfc-velocity-group', '');
@@ -399,7 +405,7 @@
     }
   });
   const observer = new MutationObserver(() => schedule(true));
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'datetime'] });
   paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);

@@ -78,6 +78,8 @@
   }
 
   function primaryCaret(article) {
+    const post = globalThis.xpandmaxWebPost?.(article);
+    if (post) return post.caret;
     return [...article.querySelectorAll('[data-testid="caret"]')].find(node => {
       if (node.closest('article') !== article) return false;
       const quote = node.closest('[role="link"]');
@@ -121,7 +123,9 @@
     const aborter = new AbortController();
     let ownedMenu;
     const stillSamePost = () => {
-      if (!button.isConnected || button.closest('article') !== article
+      const post = globalThis.xpandmaxWebPost?.(article);
+      if ((post && (post.handle !== handle || post.id !== postKey || post.caret !== caret))
+        || !button.isConnected || button.closest('article') !== article
         || button.dataset.xfcHandle !== handle || (button.dataset.xfcPostKey || '') !== postKey) {
         throw new Error(tr('页面中的帖子已变化，请重新点击'));
       }

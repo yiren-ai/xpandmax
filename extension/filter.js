@@ -55,7 +55,7 @@
   }
 
   function ownHandle() {
-    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href') || '';
+    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]')?.getAttribute('href') || '';
     return href.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
   }
 
@@ -91,8 +91,10 @@
     if (enabled && powered() && compiled.length) {
       const own = ownHandle();
       const { exempt } = pageContext();
-      for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
-        const info = articleInfo(article);
+      for (const article of document.querySelectorAll('article')) {
+        const post = globalThis.xpandmaxWebPost?.(article);
+        if (post ? post.quote || !own : !article.matches('[data-testid="tweet"]')) continue;
+        const info = post ? { handle: post.handle, text: post.body?.textContent || '' } : articleInfo(article);
         if (!info.handle || info.handle === own || info.handle === exempt || allowlist.has(info.handle)) continue;
         const record = profile(info.handle);
         if (record.following === true) continue;
@@ -133,7 +135,7 @@
 
   const watching = () => (enabled && powered()) || Boolean(document.querySelector(`[${FILTERED}]`));
   const observer = new MutationObserver(() => { if (watching()) schedule(true); });
-  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'id', 'data-href'] });
   paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0 && watching()) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);

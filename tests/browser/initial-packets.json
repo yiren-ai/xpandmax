@@ -1,0 +1,15 @@
+{
+  "array": [
+    "($R[0]={router:$R[1]={messagesBeforeDehydration:$R[2]=[$R[3]={kind:0,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery1\"},$R[4]={kind:1,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[5]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_1\\\"}\"}},$R[6]={kind:0,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery2\"},$R[7]={kind:1,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[8]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_2\\\"}\"}}]}})"
+  ],
+  "stream": [
+    "$R[1].next($R[3]={kind:0,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery1\"})",
+    "$R[1].next($R[4]={kind:1,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[5]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_1\\\"}\"}})",
+    "$R[1].next($R[6]={kind:0,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery2\"})",
+    "$R[1].next($R[7]={kind:1,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[8]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_2\\\"}\"}})"
+  ],
+  "split": [
+    "($R[0]={router:$R[1]={messagesBeforeDehydration:$R[2]=[$R[3]={kind:0,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery1\"},$R[4]={kind:1,requestId:1,key:\"sample-1{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[5]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_1\\\"}\"}},$R[6]={kind:0,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",name:\"TestQuery2\"}]}})",
+    "$R[7].next($R[9]={kind:1,requestId:2,key:\"sample-2{\\\"input\\\":\\\"\\x3Chello>\\\",\\\"count\\\":2}\",result:$R[10]={kind:0,value:\"{\\\"data\\\":\\\"PAYLOAD_2\\\"}\"}})"
+  ]
+}

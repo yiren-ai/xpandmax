@@ -608,71 +608,136 @@
     } catch { return false; }
   }
 
-  // Skip escaped pairs as a unit. A literal backslash followed by x41 must
-  // survive both the JS string layer and the enclosed JSON layer.
+  // Skip each literal and its escaped pairs as a unit. Text inside a post
+  // can itself look like a stream call or a serialized array.
   function stringEnd(source, start) {
-    if (source[start] !== '"') return -1;
+    const quote = source[start];
     for (let i = start + 1; i < source.length; i++) {
-      if (source[i] === '"') return i + 1;
+      if (source[i] === quote) return i + 1;
       if (source[i] === '\\') i++;
     }
-    return source.length; // Incomplete literal cannot have a following delimiter.
+    return source.length;
   }
 
   function readPackets(source, accept) {
-    // The cursor advances past each whole key and value, including malformed
-    // tails. No backtracking over large strings or repeated suffix searches.
-    const prefix = /\$R\[\d+\]\.next\(\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*"?kind"?\s*:\s*1\s*,\s*"?requestId"?\s*:\s*/g;
+    // Sticky patterns consume only the next field. Large strings are walked
+    // forward, never matched by a backtracking expression.
+    const stream = /\$R\[\d+\]\.next\(\s*/y;
+    const array = /(?:messagesBeforeDehydration|"messagesBeforeDehydration")\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\[/y;
+    const completed = /\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*"?kind"?\s*:\s*1\s*,\s*"?requestId"?\s*:\s*/y;
     const number = /\d+/y;
     const key = /\s*,\s*"?key"?\s*:\s*/y;
+    const ok = /\s*,\s*"?result"?\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*"?kind"?\s*:\s*0/y;
     const value = /\s*,\s*"?value"?\s*:\s*/y;
-    const close = /\s*\}\s*\)/y;
-    while (prefix.test(source)) {
-      let pos = prefix.lastIndex;
-      number.lastIndex = pos;
-      pos = number.test(source) ? number.lastIndex : stringEnd(source, pos);
-      if (pos < 0) continue;
-      prefix.lastIndex = key.lastIndex = pos;
-      if (!key.test(source)) continue;
-      pos = stringEnd(source, key.lastIndex);
-      if (pos < 0) continue;
-      prefix.lastIndex = value.lastIndex = pos;
-      if (!value.test(source)) continue;
-      const start = value.lastIndex;
-      const end = stringEnd(source, start);
-      if (end < 0) continue;
-      prefix.lastIndex = close.lastIndex = end;
-      if (!close.test(source)) continue;
-      const literal = source.slice(start, end).replace(/\\(?:x[\da-fA-F]{2}|.)/gs, pair => {
+    const endResult = /\s*\}/y;
+    const endCall = /\s*\}\s*\)/y;
+    const endItem = /\s*\}\s*(?=[,\]])/y;
+    function take(pattern, pos) {
+      pattern.lastIndex = pos;
+      return pattern.test(source) ? pattern.lastIndex : -1;
+    }
+    function message(start, terminator) {
+      let pos = take(completed, start);
+      if (pos < 0) return start;
+      pos = source[pos] === '"' ? stringEnd(source, pos) : take(number, pos);
+      if (pos < 0) return start;
+      pos = take(key, pos);
+      if (pos < 0 || source[pos] !== '"') return start;
+      pos = stringEnd(source, pos);
+      // Completed packets now carry result: {kind: 0, value: ...}.
+      // A flat value is still accepted, but never an error result.
+      const result = take(ok, pos);
+      const begin = take(value, result < 0 ? pos : result);
+      if (begin < 0 || source[begin] !== '"') return start;
+      const end = stringEnd(source, begin);
+      pos = result < 0 ? end : take(endResult, end);
+      if (pos < 0) return start;
+      const next = take(terminator, pos);
+      if (next < 0) return start;
+      const literal = source.slice(begin, end).replace(/\\(?:x[\da-fA-F]{2}|.)/gs, pair => {
         if (pair[1] === "'") return "'";
         if (pair[1] === 'x' && pair.length === 4) return '\\u00' + pair.slice(2);
         return pair;
       });
       const json = parseJsonSafe(literal);
       if (typeof json === 'string') accept(json);
+      return next;
     }
+
+    // Only direct elements of the named array qualify. Unrecognized entries
+    // are skipped structurally, so the next sibling can still be decoded.
+    let depth = 0;
+    for (let i = 0; i < source.length;) {
+      const ch = source[i];
+      if (!depth && ch === '$') {
+        const start = take(stream, i);
+        if (start >= 0) { i = message(start, endCall); continue; }
+      }
+      if (!depth && (ch === 'm' || ch === '"') && !/[\w$]/.test(source[i - 1] || '')) {
+        const start = take(array, i);
+        if (start >= 0) {
+          depth = 1;
+          i = message(start, endItem);
+          continue;
+        }
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        i = stringEnd(source, i);
+        continue;
+      }
+      if (ch === '/' && source[i + 1] === '/') {
+        const end = source.indexOf('\n', i + 2);
+        if (end < 0) break;
+        i = end + 1;
+        continue;
+      }
+      if (ch === '/' && source[i + 1] === '*') {
+        const end = source.indexOf('*/', i + 2);
+        if (end < 0) break;
+        i = end + 2;
+        continue;
+      }
+      if (depth === 1 && ch === ',') {
+        i = message(i + 1, endItem);
+        continue;
+      }
+      if (depth) {
+        if (ch === '[' || ch === '{' || ch === '(') depth++;
+        if (ch === ']' || ch === '}' || ch === ')') depth--;
+      }
+      i++;
+    }
+  }
+
+  // X can replace /i/status/123 with /author/status/123 during initial load.
+  // Keep the stream for that post, but stop on a different SPA destination.
+  function initialPage(path) {
+    const id = path.match(/^\/(?:i\/web|\w{1,15})\/status\/(\d{1,25})\/?$/i)?.[1];
+    return id ? 'status:' + id : path.replace(/\/$/, '').toLowerCase();
   }
 
   // Read initial GraphQL payloads without evaluating page code or installing
   // hooks on the page's stream objects.
   function observeInitialPosts() {
     if (document.readyState !== 'loading') return;
-    const path = location.pathname;
+    const page = initialPage(location.pathname);
     const seen = new Set();
     function inspect(node) {
       if (node.localName !== 'script' || node.hasAttribute('src')) return;
       const source = node.textContent;
-      if (!source || source.length > 2000000 || !source.includes('.next(')) return;
+      if (!source || source.length > 2000000
+        || (!source.includes('.next(') && !source.includes('messagesBeforeDehydration'))) return;
       readPackets(source, json => {
         if (seen.has(json)) return;
         const packet = parseJsonSafe(json);
         if (!packet?.data || typeof packet.data !== 'object') return;
         seen.add(json);
-        consume(packet, null, Date.now());
+        // Keep unexpected field types in one response isolated from siblings.
+        try { consume(packet, null, Date.now()); } catch { /* Ignore malformed data. */ }
       });
     }
     function drain(changes) {
-      if (location.pathname !== path) return observer.disconnect();
+      if (initialPage(location.pathname) !== page) return observer.disconnect();
       for (const change of changes) {
         for (const node of change.addedNodes) inspect(node);
         // The parser can append text incrementally before a script removes
@@ -685,7 +750,7 @@
     window.addEventListener('load', () => {
       drain(observer.takeRecords());
       observer.disconnect();
-      if (location.pathname === path) for (const script of document.scripts) inspect(script);
+      if (initialPage(location.pathname) === page) for (const script of document.scripts) inspect(script);
       seen.clear();
     }, { once: true });
   }

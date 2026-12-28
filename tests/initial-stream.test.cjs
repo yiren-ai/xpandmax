@@ -185,3 +185,99 @@ test('final sweep catches a remaining script completed by a text edit, not only 
   w.dispatchEvent(new w.Event('load'));
   assert.equal(records(messages).length, 1);
 });
+
+const templates = require('./browser/initial-packets.json');
+function fill(source) {
+  for (const index of [1, 2]) {
+    const sample = JSON.stringify(JSON.stringify({ data: 'PAYLOAD_' + index }));
+    const item = { ...post, rest_id: String(index) };
+    source = source.replaceAll(sample, () => JSON.stringify(JSON.stringify({ data: { item } })));
+  }
+  return source;
+}
+
+for (const [kind, chunks] of Object.entries(templates)) {
+  test('seroval ' + kind + ' delivers both completed responses exactly once', async t => {
+    const { w, messages } = mount(t, '/test/status/123');
+    for (const chunk of chunks) append(w, fill(chunk)).remove();
+    await settle();
+    assert.deepEqual(records(messages).map(r => r.id), ['1', '2']);
+  });
+}
+
+test('unassigned nested success and previous flat encoding share the same deduplication set', async t => {
+  const { w, messages } = mount(t, '/test');
+  append(w, fill(templates.stream[1]).replace(/\$R\[\d+\]=/g, ''));
+  append(w, fill(templates.array[0]));
+  append(w, packet({ item: { ...post, rest_id: '2' } }));
+  await settle();
+  assert.deepEqual(records(messages).map(r => r.id), ['1', '2']);
+});
+
+test('bad JSON, failed results and started messages do not hide later successes', async t => {
+  const { w, messages } = mount(t, '/test');
+  const first = fill(templates.stream[1]);
+  const bad = first.replace('value:"{', 'value:"!');
+  const failed = first.replace('kind:0,value:', 'kind:1,value:');
+  const started = first.replace('kind:1,requestId:', 'kind:0,requestId:');
+  const array = fill(templates.array[0]).replace('value:"{', 'value:"!');
+  append(w, [bad, failed, started, array, fill(templates.stream[3])].join(';'));
+  await settle();
+  assert.deepEqual(records(messages).map(r => r.id), ['2']);
+});
+
+test('only direct members of the named array are messages, with or without references', async t => {
+  const { w, messages } = mount(t, '/test');
+  const bare = fill(templates.array[0]).replace(/\$R\[\d+\]=/g, '').replace('messagesBeforeDehydration:', '"messagesBeforeDehydration":');
+  append(w, bare.replace('messagesBeforeDehydration', 'unrelated'));
+  append(w, bare.replace('kind:1,requestId:1', 'kind:0,requestId:1'));
+  await settle();
+  assert.deepEqual(records(messages).map(r => r.id), ['2']);
+});
+
+test('message-shaped text in post bodies, quoted literals and comments is inert', async t => {
+  const { w, messages } = mount(t, '/test');
+  const mimic = [packet(detail), fill(templates.stream[1]), fill(templates.array[0])].join(';');
+  append(w, "const body='" + mimic + "';\n// " + mimic + "\n/*" + mimic + "*/");
+  append(w, 'const template=' + String.fromCharCode(96) + mimic + String.fromCharCode(96));
+  append(w, packet({ item: { ...post, rest_id: '99', details: { ...post.details, full_text: mimic } } }));
+  await settle();
+  assert.deepEqual(records(messages).map(r => r.id), ['99']);
+  assert.equal(messages.find(m => m.type === 'texts')?.texts[0].text, mimic);
+  assert.equal(w.$R, undefined);
+});
+
+test('canonicalizing a permalink during load preserves later data for the same post only', async t => {
+  const a = mount(t, '/i/status/123');
+  const b = mount(t, '/i/status/123');
+  a.w.history.replaceState(null, '', '/test/status/123');
+  b.w.history.replaceState(null, '', '/test/status/124');
+  for (const { w } of [a, b]) append(w, packet(detail)).remove();
+  await settle();
+  assert.equal(records(a.messages).length, 1);
+  assert.equal(records(b.messages).length, 0);
+});
+
+test('a malformed result object cannot abort other array and stream messages in this script', async t => {
+  const { w, messages } = mount(t, '/test');
+  const errors = [];
+  w.addEventListener('error', e => { errors.push(e.message); e.preventDefault(); });
+  const invalid = JSON.stringify(JSON.stringify({ data: { entry_id: { toString: 'bad' } } }));
+  const sample = JSON.stringify(JSON.stringify({ data: 'PAYLOAD_1' }));
+  const broken = templates.array[0].replace(sample, invalid);
+  append(w, fill(broken) + ';' + fill(templates.stream[1]));
+  await settle();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(records(messages).map(r => r.id), ['2', '1']);
+});
+
+test('nested successful messages still decode Seroval escapes and only literal values', async t => {
+  const { w, messages } = mount(t, '/test');
+  const full_text = "<b>it's literal \\x41</b>";
+  const data = { item: { ...post, details: { ...post.details, full_text } } };
+  const nested = packet(data, true).replace('value:', 'result:$R[7]={kind:0,value:').replace('}))', '}}))');
+  append(w, nested.replace('value:', 'value:window.run(') + ';' + nested);
+  await settle();
+  assert.equal(messages.find(m => m.type === 'texts')?.texts[0].text, full_text);
+  assert.equal(records(messages).length, 1);
+});

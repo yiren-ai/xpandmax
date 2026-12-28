@@ -242,7 +242,16 @@
       const node = prefix && document.getElementById(prefix + suffix);
       return node && node.closest('article') === article ? node : null;
     };
-    const time = field('-time');
+    const row = header.closest('[class*="@container/post"]');
+    let time = field('-time');
+    // A header may expose only a plain permalink. Never fall through to a
+    // body mention, photo, action or embedded post, even during row reuse.
+    if (!time && !detail && !frame && row && own(row)) {
+      const links = [...row.querySelectorAll('a[href*="/status/"]')].filter(node =>
+        own(node) && !node.closest('div[lang], [role="group"], [role="link"], [data-engagement-action]')
+        && !node.id.endsWith('-time') && /^\/\w{1,15}\/status\/\d{1,25}\/?$/.test(node.pathname));
+      if (links.length === 1) time = links[0];
+    }
     const samePost = detail ? [...article.querySelectorAll('a[data-base-ui-tooltip-trigger][href]')]
       .filter(node => own(node) && node.origin === location.origin && node.pathname === location.pathname
         && !node.closest('div[lang]')) : [];
@@ -259,7 +268,6 @@
     if (profile && profile.handle !== handle) return null;
     if (!profile && !(frame && [...header.querySelectorAll('span,div')].some(
       node => node.textContent.trim().toLowerCase() === '@' + handle))) return null;
-    const row = header.closest('[class*="@container/post"]');
     if (detail && !row) return null;
     const container = detail || frame ? header.parentElement : row && own(row) ? row : header;
     if (container === article || !own(container)) return null;

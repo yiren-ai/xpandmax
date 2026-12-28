@@ -4,7 +4,10 @@ XPand 在浏览器本地处理 X 页面已经收到的数据。默认使用本�
 
 ## 处理哪些数据
 
-- 在页面执行环境中观察 X 发往同源 `/i/api/graphql/` 的 fetch / XMLHttpRequest 响应。
+- 在页面执行环境中观察 X 页面已收到的 fetch 和 XMLHttpRequest 响应。GraphQL 来源为同源 `/i/api/graphql/` 以及 `https://api.x.com/graphql/{查询标识}/{操作名}`。后者只匹配以下操作。
+  - 首页和帖子详情包括 `HomeTimeline`、`HomeLatestTimeline`、`TweetDetail`、`TweetResultByRestId`。
+  - 账号、搜索和关注关系包括 `UserByScreenName`、`UserOriginalsTimeline`、`UserTweets`、`UserTweetsAndReplies`、`UserMedia`、`SearchTimeline`、`Followers`、`Following`、`BlueVerifiedFollowers`、`FollowersYouKnow`。
+  - 特别关注列表包括 `PinnedTimelines`、`ListsManagementPageTimeline`、`ListOwnerships`、`ListMembers`、`ListLatestTweetsTimeline`、`ListAddMember`、`ListRemoveMember`。
 - 另提取帖子 ID、发布时间、浏览量、点赞/转发/回复/收藏数量及帖子作者粉丝数/推广标记，仅用于本机流速徽章、小号破圈/高收藏微标与广告过滤；不额外查询帖子，不修改 X 响应。帖子指标在当前标签页内存最多保留 5,000 条、30 分钟，刷新或关闭即清空，不发送到翻译服务或项目作者。不新增站点权限。
 - 为分享菜单里的「复制为 Markdown」，从同一批响应中整理非广告帖子的正文、作者名称与用户名、发布时间、图片/视频链接和引用关系，只在当前标签页内存保留最多 5,000 条、30 分钟，不写入浏览器存储，也不发送到任何地方。只有用户点击「复制为 Markdown」时才把该帖内容写入剪贴板；插件不读取剪贴板。
 - 「屏蔽垃圾帖」默认关闭。开启后，只在本页比对帖子正文和作者简介是否含有用户设置的关键词，命中的帖子在本机页面上直接隐藏，不在 X 上拉黑、静音或举报，也不向 X 发送任何请求。
@@ -18,7 +21,7 @@ XPand 在浏览器本地处理 X 页面已经收到的数据。默认使用本�
 
 - 使用 `chrome.storage.local` 保存「作者背景」「显示简介」「帖子流速」「屏蔽垃圾帖」「一键不感兴趣」「隐藏未读数字」「特别关注」「打开首页先看特别关注」八个布尔开关、流速分档阈值、屏蔽关键词与白名单用户名（由用户在设置页填写）、特别关注绑定的列表元信息及成员用户名本地缓存，以及用户选择的翻译方式、接口地址、模型名称和 API Key，不同步至云端。API Key 以浏览器本地存储形式保存，并非密码保险库；有本机访问能力的人可能读取它。保存本地或 Google 翻译选项会删除自定义 API 配置。未读数字开关只隐藏通知、聊天/私信、呼叫图标、聊天浮窗和标签页标题中的未读数字，不读取消息或通知内容，也不会标记已读。
 
-- 为确认关注、取关、屏蔽与特别关注列表增删结果，仅观察 X 原生关注/屏蔽接口以及同源列表接口（`PinnedTimelines`、`ListsManagementPageTimeline`、`ListOwnerships`、`lists/memberships.json`、`ListMembers`、`ListLatestTweetsTimeline`、`ListAddMember`、`ListRemoveMember`）的响应；不会自行构造写入请求、不修改 X 响应，也不读取授权头或 Cookie。
+- 关注、取关、撤回关注申请、屏蔽、解除屏蔽和列表成员状态通过 X 原生接口同步。除上述列表操作外，还观察同源 `/i/api/1.1/` 或 `https://api.x.com/1.1/` 下的 `friendships/create.json`、`friendships/destroy.json`、`friendships/cancel.json`、`blocks/create.json`、`blocks/destroy.json`、`lists/memberships.json` 响应。为匹配列表增删结果，只使用 X 原生列表增删请求中的列表和成员标识。不自行构造写入请求，不修改 X 响应，不读取授权头或 Cookie。
 
 ## 可选的在线翻译
 

@@ -29,7 +29,8 @@ export async function checkWebLayouts(context, check, html, tweet) {
   const failures = [];
   for (const [name, markup, data, url] of [
     ['control', old, current, same], ['fields', old, next, same], ['origin', old, current, api],
-    ['dom', modern, current, same], ['combined', modern, next, api]
+    ['dom', modern, current, same], ['combined', modern, next, api],
+    ['permalink-only', modern.replace(' id="_r_1_-time"', ''), next, api]
   ]) {
     const page = await context.newPage();
     await page.route('https://x.com/home', route => route.fulfill({ contentType: 'text/html', body: markup }));
@@ -52,6 +53,12 @@ export async function checkWebLayouts(context, check, html, tweet) {
     const result = await page.evaluate(inspect);
     if (Object.values(result).every(Boolean)) check('x-web-' + name, result);
     else failures.push({ name, ...result });
+    if (name === 'permalink-only') {
+      assert.equal(await page.locator('time, [id$="-time"], a[href*="/analytics"]').count(), 0);
+      assert.equal(await page.locator('[data-xfc-layout="card"]').getAttribute('data-xfc-handle'), 'fixture_author');
+      assert.equal(await page.locator('[data-xfc-views]').textContent(), '6,000');
+      assert.match(await page.locator('[data-xfc-velocity]').textContent(), /小时/);
+    }
     if (name === 'combined') {
       assert.equal(await page.locator('[data-xfc-views]').textContent(), '6,000');
       assert.equal(await page.locator('[data-xfc-signal="saved"]').count(), 1);

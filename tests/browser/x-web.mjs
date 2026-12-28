@@ -49,7 +49,11 @@ export async function checkWebLayouts(context, check, html, tweet) {
         valid: !!window.received.tweets?.tweets[0]?.valid, text: !!window.received.texts?.texts[0]?.text,
         profile: has('inline-profile'), views: has('views'), velocity: has('velocity'), star: has('special-follow') };
     };
-    await page.waitForFunction(() => document.querySelector('[data-xfc-velocity]') && document.querySelector('[data-xfc-special-follow]'));
+    // Account data and tweet metrics arrive in separate message events.
+    // The star can appear before either, so wait for both renders.
+    await page.waitForFunction(() => document.querySelector('[data-xfc-inline-profile]')
+      && document.querySelector('[data-xfc-velocity]') && document.querySelector('[data-xfc-views]')
+      && document.querySelector('[data-xfc-special-follow]'));
     const result = await page.evaluate(inspect);
     if (Object.values(result).every(Boolean)) check('x-web-' + name, result);
     else failures.push({ name, ...result });
@@ -163,7 +167,8 @@ async function checkControls(context, check) {
     }
     document.querySelectorAll('[data-testid]').forEach(n => n.removeAttribute('data-testid'));
   });
-  await page.waitForFunction(() => document.querySelectorAll('[data-xfc-special-follow]').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('[data-xfc-special-follow]').length === 2
+    && document.title === 'XpandMax isolated extension test');
   assert.equal(await page.locator('#notif-badge').isVisible(), false);
   assert.equal(await page.locator('#chat-badge').isVisible(), false);
   assert.equal(await page.title(), 'XpandMax isolated extension test');

@@ -577,6 +577,128 @@
     } catch { return false; }
   }
 
+  // Read only the Relay data carried in the initial document. Do not run the
+  // surrounding JavaScript or install a hook on the page's stream objects.
+  function initialRoute() {
+    const path = location.pathname;
+    if (/^\/(?:home\/?)?$/.test(path)) return 'home';
+    if (/^\/\w{1,15}\/status\/\d{1,25}\/?$/.test(path)) return 'detail';
+    const profile = path.match(/^\/(\w{1,15})(?:\/(?:with_replies|media|highlights|articles|likes))?\/?$/i);
+    const reserved = ['i', 'home', 'explore', 'notifications', 'messages', 'settings', 'search',
+      'compose', 'lists', 'bookmarks', 'communities', 'tos', 'privacy', 'login', 'logout',
+      'signup', 'intent', 'hashtag', 'jobs', 'premium', 'chat', 'calls', 'history', 'grok'];
+    if (!profile || reserved.includes(profile[1].toLowerCase())) return;
+    return 'profile';
+  }
+
+  function initialResults(route, data) {
+    if (!data || typeof data !== 'object') return;
+    if (route === 'home') return data.home?.home_timeline_urt;
+    if (route === 'detail') {
+      // ArticleByTweetId can use the same outer field but has no post payload.
+      const result = data.tweet_result_by_rest_id?.result;
+      const tweet = result?.tweet ?? result;
+      const focal = (tweet?.details || tweet?.legacy) ? tweet : data.tweetResult ?? data.tweet_result;
+      const replies = data.threaded_conversation_with_injections_v2;
+      return focal && replies ? [focal, replies] : focal || replies;
+    }
+    // UserByScreenName and UserOriginalsTimeline share the same response
+    // root. Don't traverse other profile features (e.g. sports).
+    const user = data.user_result_by_screen_name?.result;
+    if (!user) return;
+    const timeline = user.profile_user_originals_timeline;
+    if (!user.core?.screen_name) return timeline;
+    const profile = {};
+    for (const key of ['core', 'relationship_counts', 'relationship_perspectives', 'legacy',
+      'profile_bio', 'location', 'affiliates_highlighted_label', 'professional',
+      'pinned_items', 'parody_commentary_fan_label', 'follow_request_sent']) {
+      if (Object.hasOwn(user, key)) profile[key] = user[key];
+    }
+    return timeline ? [profile, timeline] : profile;
+  }
+
+  // Skip escaped pairs as a unit. A literal backslash followed by x41 must
+  // survive both the JS string layer and the enclosed JSON layer.
+  function stringEnd(source, start) {
+    if (source[start] !== '"') return -1;
+    for (let i = start + 1; i < source.length; i++) {
+      if (source[i] === '"') return i + 1;
+      if (source[i] === '\\') i++;
+    }
+    return source.length; // Incomplete literal cannot have a following delimiter.
+  }
+
+  function readPackets(source, accept) {
+    // The cursor advances past each whole key and value, including malformed
+    // tails. No backtracking over large strings or repeated suffix searches.
+    const prefix = /\$R\[\d+\]\.next\(\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*"?kind"?\s*:\s*1\s*,\s*"?requestId"?\s*:\s*/g;
+    const number = /\d+/y;
+    const key = /\s*,\s*"?key"?\s*:\s*/y;
+    const value = /\s*,\s*"?value"?\s*:\s*/y;
+    const close = /\s*\}\s*\)/y;
+    while (prefix.test(source)) {
+      let pos = prefix.lastIndex;
+      number.lastIndex = pos;
+      pos = number.test(source) ? number.lastIndex : stringEnd(source, pos);
+      if (pos < 0) continue;
+      prefix.lastIndex = key.lastIndex = pos;
+      if (!key.test(source)) continue;
+      pos = stringEnd(source, key.lastIndex);
+      if (pos < 0) continue;
+      prefix.lastIndex = value.lastIndex = pos;
+      if (!value.test(source)) continue;
+      const start = value.lastIndex;
+      const end = stringEnd(source, start);
+      if (end < 0) continue;
+      prefix.lastIndex = close.lastIndex = end;
+      if (!close.test(source)) continue;
+      const literal = source.slice(start, end).replace(/\\(?:x[\da-fA-F]{2}|.)/gs, pair => {
+        if (pair[1] === "'") return "'";
+        if (pair[1] === 'x' && pair.length === 4) return '\\u00' + pair.slice(2);
+        return pair;
+      });
+      const json = parseJsonSafe(literal);
+      if (typeof json === 'string') accept(json);
+    }
+  }
+
+  function observeInitialPosts() {
+    const route = initialRoute();
+    if (!route || document.readyState !== 'loading') return;
+    const path = location.pathname;
+    const seen = new Set();
+    function inspect(node) {
+      if (node.localName !== 'script' || node.hasAttribute('src')) return;
+      const source = node.textContent;
+      if (!source || source.length > 2000000 || !source.includes('.next(')) return;
+      readPackets(source, json => {
+        if (seen.has(json)) return;
+        const result = initialResults(route, parseJsonSafe(json)?.data);
+        if (!result || typeof result !== 'object') return;
+        seen.add(json);
+        consume(result, location.href, Date.now());
+      });
+    }
+    function drain(changes) {
+      if (location.pathname !== path) return observer.disconnect();
+      for (const change of changes) {
+        for (const node of change.addedNodes) inspect(node);
+        // The parser can append text incrementally before a script removes
+        // itself. Retry the complete node, not every intermediate text edit.
+        for (const node of change.removedNodes) inspect(node);
+      }
+    }
+    const observer = new MutationObserver(drain);
+    observer.observe(document, { childList: true, subtree: true });
+    window.addEventListener('load', () => {
+      drain(observer.takeRecords());
+      observer.disconnect();
+      if (location.pathname === path) for (const script of document.scripts) inspect(script);
+      seen.clear();
+    }, { once: true });
+  }
+  observeInitialPosts();
+
   // 克隆响应，不消耗 X 自己需要读取的正文；额外处理失败不能影响原请求。
   const originalFetch = window.fetch;
   window.fetch = function (...args) {

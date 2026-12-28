@@ -8,6 +8,7 @@ XPand 在浏览器本地处理 X 页面已经收到的数据。默认使用本�
   - 首页和帖子详情包括 `HomeTimeline`、`HomeLatestTimeline`、`TweetDetail`、`TweetResultByRestId`。
   - 账号、搜索和关注关系包括 `UserByScreenName`、`UserOriginalsTimeline`、`UserTweets`、`UserTweetsAndReplies`、`UserMedia`、`SearchTimeline`、`Followers`、`Following`、`BlueVerifiedFollowers`、`FollowersYouKnow`。
   - 特别关注列表包括 `PinnedTimelines`、`ListsManagementPageTimeline`、`ListOwnerships`、`ListMembers`、`ListLatestTweetsTimeline`、`ListAddMember`、`ListRemoveMember`。
+- 首页、帖子页和个人主页（含各标签页）首次加载时，也在本机解析 X 写在网页里的首屏数据，只提取下述同类账号和帖子字段。不执行脚本文字，不保存原始脚本，不额外发起请求。
 - 另提取帖子 ID、发布时间、浏览量、点赞/转发/回复/收藏数量及帖子作者粉丝数/推广标记，仅用于本机流速徽章、小号破圈/高收藏微标与广告过滤；不额外查询帖子，不修改 X 响应。帖子指标在当前标签页内存最多保留 5,000 条、30 分钟，刷新或关闭即清空，不发送到翻译服务或项目作者。不新增站点权限。
 - 为分享菜单里的「复制为 Markdown」，从同一批响应中整理非广告帖子的正文、作者名称与用户名、发布时间、图片/视频链接和引用关系，只在当前标签页内存保留最多 5,000 条、30 分钟，不写入浏览器存储，也不发送到任何地方。只有用户点击「复制为 Markdown」时才把该帖内容写入剪贴板；插件不读取剪贴板。
 - 「屏蔽垃圾帖」默认关闭。开启后，只在本页比对帖子正文和作者简介是否含有用户设置的关键词，命中的帖子在本机页面上直接隐藏，不在 X 上拉黑、静音或举报，也不向 X 发送任何请求。

@@ -79,6 +79,25 @@ export async function checkWebLayouts(context, check, html, tweet) {
   assert.deepEqual(failures, []);
   await checkDetail(context, check, next, tweet);
   await checkControls(context, check);
+  for (const [route, data] of [['/home', { home: { home_timeline_urt: [next] } }],
+    ['/fixture_author/status/101', { tweet_result_by_rest_id: { result: next } }],
+    ['/fixture_author', { user_result_by_screen_name: { result: { profile_user_originals_timeline: [next] } } }]]) {
+    const page = await context.newPage();
+    const value = JSON.stringify(JSON.stringify({ data, label: "<p>it's a post</p>" }))
+      .replaceAll('<', '\\x3C').replaceAll("'", "\\'");
+    const assignment = route === '/home' ? '' : '$R[23]=';
+    const packet = '<script type="application/json" id="packet">$R[2].next(' + assignment
+      + '{kind:1,requestId:2,key:"fixture",value:' + value + '})</script>';
+    const body = '<!doctype html><meta charset="utf-8">' + packet + '<script>document.getElementById("packet").remove()</script>' + modern;
+    await page.route('https://x.com' + route, request => request.fulfill({ contentType: 'text/html', body }));
+    await page.goto('https://x.com' + route);
+    await page.locator('[data-xfc-inline-profile]').waitFor({ timeout: 3000 });
+    await page.locator('[data-xfc-velocity]').waitFor({ timeout: 3000 });
+    assert.equal(await page.locator('#packet').count(), 0);
+    assert.equal(await page.locator('[data-xfc-views]').textContent(), '6,000');
+    await page.close();
+    check('web-inline-stream-' + route, 'Transient, synthetic post JSON with no network response');
+  }
 }
 
 async function checkDetail(context, check, post, tweet) {

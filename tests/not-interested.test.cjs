@@ -241,3 +241,38 @@ test('已有弹窗或菜单打开时中止操作，避免冲突', async () => {
     assert.equal(f.article.querySelector('[data-xfc-not-interested]').dataset.xfcDismissState, 'error');
   } finally { f.dom.window.close(); }
 });
+
+test('pinned home tabs exclude other tablists and a closing Base UI menu', async () => {
+  const f = setup();
+  try {
+    const doc = f.w.document;
+    doc.querySelector('#tab-foryou').dataset.pinnedTimeline = 'for-you';
+    doc.querySelector('#tab-following').dataset.pinnedTimeline = 'following';
+    doc.querySelector('main').insertAdjacentHTML('afterbegin',
+      '<div role="tablist"><span role="tab"></span><span role="tab" aria-selected="true">Following</span></div>');
+    doc.body.insertAdjacentHTML('beforeend', '<div data-closed data-ending-style role="menu"><div role="menuitem">对此帖子不感兴趣</div></div>');
+    await f.ready();
+    f.caret.dataset.slot = 'xds-menu-trigger';
+    let clicks = 0;
+    f.caret.onclick = () => {
+      f.caret.ariaExpanded = 'true';
+      const menu = doc.createElement('div');
+      menu.role = 'menu';
+      doc.body.append(menu);
+      f.w.setTimeout(() => {
+        menu.innerHTML = '<div role="menuitem">对此帖子不感兴趣</div>';
+        menu.firstChild.onclick = () => {
+          clicks++;
+          f.caret.ariaExpanded = 'false';
+          menu.setAttribute('data-ending-style', '');
+        };
+      }, 25);
+    };
+    await f.start();
+    assert.equal(clicks, 1);
+    assert.equal(doc.documentElement.hasAttribute('data-xfc-follow-menu'), false);
+    doc.querySelector('#tab-foryou').ariaSelected = 'false';
+    doc.querySelector('#tab-following').ariaSelected = 'true';
+    assert.equal(f.w.xpandmaxNotInterested.isForYouTimeline(), false);
+  } finally { f.w.close(); }
+});

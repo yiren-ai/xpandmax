@@ -144,6 +144,8 @@
     '已加入「{name}」': 'Added to “{name}”',
     '已将 @{h} 加入特别关注': 'Added @{h} to Special Follow',
     '已将 @{h} 移出特别关注': 'Removed @{h} from Special Follow',
+    '页面中的作者已变化，请重新点击': 'The author changed. Please try again.',
+    '请在 X 中手动核对并更新列表「{name}」': 'Review and update “{name}” manually on X.',
     '特别关注操作失败': 'Special Follow didn’t work. Try again.',
     '未确认关注结果，请稍后重试': 'Couldn’t confirm the follow. Try again later.',
     '操作已取消': 'Cancelled.',

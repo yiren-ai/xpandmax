@@ -66,11 +66,13 @@
     if (!/^\/(?:home\/?)?$/i.test(location.pathname || '')) return false;
     const container = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
     const lists = [...container.querySelectorAll('[role="tablist"]')];
-    const tablist = lists.find(list => list.querySelectorAll('[role="tab"]').length >= 2);
+    const tablist = lists.find(list => list.querySelector('[role="tab"][data-pinned-timeline="for-you"]'))
+      || lists.find(list => list.querySelectorAll('[role="tab"]').length >= 2);
     if (!tablist) return false;
     const tabs = [...tablist.querySelectorAll('[role="tab"]')];
     const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
     if (!selected) return false;
+    if (tablist.querySelector('[data-pinned-timeline]')) return selected.dataset.pinnedTimeline === 'for-you';
     const label = normalize(selected.textContent);
     if (FOLLOWING_LABELS.has(label)) return false;
     if (FOR_YOU_LABELS.has(label)) return true;
@@ -103,7 +105,7 @@
         } catch (error) { cleanup(); reject(error); }
       };
       observer = new MutationObserver(inspect);
-      observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'role'] });
+      observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'role', 'data-ending-style', 'data-closed'] });
       signal.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => { cleanup(); reject(new Error(tr('未确认操作结果，请稍后重试'))); }, timeout);
       inspect();
@@ -114,7 +116,9 @@
     if (active || !article?.isConnected || !button?.isConnected || button.disabled) return;
     const caret = primaryCaret(article);
     if (!caret) return;
-    if (document.documentElement.hasAttribute('data-xfc-follow-menu') || document.querySelector('[role="menu"], [role="dialog"]')) {
+    const openMenu = '[role="menu"]:not([data-closed], [data-ending-style], [hidden], [aria-hidden="true"])';
+    if (document.documentElement.matches('[data-xfc-follow-menu], [data-xfc-block-menu], [data-xfc-list-menu]')
+      || document.querySelector(openMenu + ', [role="dialog"], [role="alertdialog"]')) {
       update(article, postKey, 'error', tr('请先关闭打开的菜单或弹窗，再点击不感兴趣'));
       return;
     }
@@ -137,25 +141,31 @@
       // 复用 X 原生菜单的「不感兴趣」动作，不保存登录态，不构造写入请求。
       document.documentElement.setAttribute('data-xfc-follow-menu', '');
       caret.click();
-      ownedMenu = await waitFor(() => {
+      await waitFor(() => {
         stillSamePost();
         if (caret.getAttribute('aria-expanded') !== 'true') return false;
-        return document.querySelector('[role="menu"]');
+        const menus = document.querySelectorAll(openMenu);
+        if (menus.length !== 1) return false;
+        ownedMenu = menus[0];
+        return !caret.matches('[data-slot="xds-menu-trigger"]') || [...ownedMenu.querySelectorAll('[role="menuitem"]')]
+          .some(item => isNotInterestedMenuItem(item.textContent));
       }, 2000, aborter.signal);
       stillSamePost();
       const items = [...ownedMenu.querySelectorAll('[role="menuitem"]')];
-      const match = items.find(node => isNotInterestedMenuItem(node.textContent));
+      const matching = items.filter(node => isNotInterestedMenuItem(node.textContent)
+        && !node.disabled && !node.matches('[aria-disabled="true"], [hidden]'));
+      const match = matching.length === 1 && matching[0];
       if (!match) {
         throw new Error(tr('X 当前没有提供「不感兴趣」入口'));
       }
       match.click();
-      await waitFor(() => !ownedMenu.isConnected || !caret.isConnected || !article.isConnected, 4000, aborter.signal);
+      await waitFor(() => !ownedMenu.isConnected || !ownedMenu.matches(openMenu) || !caret.isConnected || !article.isConnected, 4000, aborter.signal);
       update(article, postKey, 'done');
     } catch (error) {
       update(article, postKey, 'error', error.message);
     } finally {
       aborter.abort();
-      if (ownedMenu?.isConnected && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
+      if (ownedMenu?.isConnected && ownedMenu.matches(openMenu) && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       window.removeEventListener('pagehide', cancelOnLeave);
       active = false;

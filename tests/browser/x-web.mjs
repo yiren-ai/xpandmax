@@ -131,14 +131,16 @@ async function checkDetail(context, check, post, tweet) {
   check('x-web-detail', 'Focal and linkless embedded authors and rates are distinct. No duplicate totals or signed-out controls');
 }
 
-// Reuse the synthetic native menus and list dialog. Replace the author DOM in
-// place so a stale legacy control cannot mask a missing web-client action.
+// Recycle legacy rows but switch to linkless menu items, unmarked checkbox
+// and dialog controls. The separate profile case models immediate writes.
 async function checkControls(context, check) {
   const page = await context.newPage();
   await page.goto('https://x.com/home');
   await page.waitForFunction(() => document.querySelectorAll('[data-xfc-follow]').length === 2);
   await page.evaluate(() => {
     const root = document.querySelector('main');
+    document.querySelector('#tab-foryou').dataset.pinnedTimeline = 'for-you';
+    document.querySelector('#tab-following').dataset.pinnedTimeline = 'following';
     root.removeAttribute('data-testid');
     document.querySelector('[data-testid="AppTabBar_Profile_Link"]').ariaLabel = 'Profile';
     document.querySelector('article [role="link"]').remove();
@@ -153,7 +155,10 @@ async function checkControls(context, check) {
       time.id = 'post' + i + '-time';
       article.querySelector('p').id = 'post' + i + '-text';
       article.querySelector('[data-testid="like"]').parentElement.dataset.engagementAction = 'like';
-      article.querySelector('[data-testid="caret"]').ariaLabel = 'More';
+      const menu = article.querySelector('[data-testid="caret"]');
+      menu.ariaLabel = 'More';
+      menu.dataset.slot = 'xds-menu-trigger';
+      menu.setAttribute('aria-haspopup', 'menu');
       article.querySelectorAll('[data-xfc-special-follow],[data-xfc-follow],[data-xfc-not-interested]').forEach(n => n.remove());
     }
     document.querySelectorAll('[data-testid]').forEach(n => n.removeAttribute('data-testid'));
@@ -172,7 +177,7 @@ async function checkControls(context, check) {
   await page.waitForFunction(() => window.__notInterestedClicks === 1);
   const followed = page.locator('#tweet-followed');
   await followed.locator('[data-xfc-special-follow]').click();
-  await page.waitForFunction(() => window.__specialListAddClicks === 1 && document.querySelector('[data-xfc-special-pill]'));
+  await page.waitForFunction(() => window.__specialListAddClicks === 1 && document.querySelector('[data-xfc-special-pill]'), null, { timeout: 4000 });
   await followed.locator('[data-xfc-special-follow]').click();
   await page.waitForFunction(() => window.__specialListRemoveClicks === 1 && !document.querySelector('[data-xfc-special-pill]'));
   await followed.locator('[data-xfc-follow]').click();
@@ -184,5 +189,60 @@ async function checkControls(context, check) {
   await page.locator('[role="dialog"]').waitFor();
   assert.equal(await page.evaluate(() => window.__blockConfirmClicks), 0);
   await page.close();
+  await checkWebProfile(context, check);
   check('x-web-controls', 'Recycled rows without test IDs: unread title and nav, share, For You only, star/unstar, unfollow/follow, block confirmation');
+}
+
+async function checkWebProfile(context, check) {
+  const page = await context.newPage();
+  const url = 'https://x.com/fixture_mutual';
+  const body = `<!doctype html><meta charset="utf-8">
+    <nav><a aria-label="Profile" href="/fixture_me">Me</a></nav>
+    <main><section>
+      <div><button id="trigger" data-slot="xds-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="More">…</button></div>
+      <div><h1>Fixture</h1><span dir="ltr">@fixture_mutual</span><div><a href="/fixture_mutual/followers">Followers</a></div></div>
+    </section>
+    <article><button aria-label="More" aria-haspopup="menu" data-slot="xds-menu-trigger">…</button></article></main>`;
+  await page.route(url, route => route.fulfill({ contentType: 'text/html', body }));
+  await page.goto(url);
+  await page.evaluate(() => {
+    window.writes = 0;
+    const trigger = document.querySelector('#trigger');
+    trigger.onclick = () => {
+      trigger.ariaExpanded = 'true';
+      const menu = document.createElement('div');
+      menu.role = 'menu';
+      menu.innerHTML = '<div role="menuitem">Add/remove from Highlights</div>';
+      menu.firstChild.onclick = () => window.writes++;
+      document.body.append(menu);
+      setTimeout(() => {
+        const item = document.createElement('div');
+        item.role = 'menuitem';
+        item.textContent = 'Add/remove from Lists';
+        item.onclick = () => {
+          trigger.ariaExpanded = 'false';
+          menu.setAttribute('data-closed', '');
+          menu.setAttribute('data-ending-style', '');
+          setTimeout(() => menu.remove(), 100);
+          const picker = document.createElement('div');
+          picker.role = 'dialog';
+          picker.innerHTML = '<span>特别关注</span><button aria-pressed="false">Add</button>';
+          picker.querySelector('button').onclick = () => window.writes++;
+          document.body.append(picker);
+        };
+        menu.append(item);
+      }, 50);
+    };
+  });
+  const star = page.locator('[data-xfc-special-follow][data-xfc-context="profile"]');
+  await star.click({ timeout: 4000 });
+  await page.locator('[data-xfc-special-toast]').waitFor({ timeout: 4000 });
+  await page.locator('[role="menu"]').waitFor({ state: 'detached' });
+  assert.match(await page.locator('[data-xfc-special-toast]').innerText(), /手动/);
+  assert.equal(await page.locator('[role="dialog"] button').isVisible(), true);
+  assert.equal(await page.locator('[data-xfc-list-menu]').count(), 0);
+  assert.equal(await star.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(() => window.writes), 0);
+  await page.close();
+  check('x-web-native-list-handoff', 'Profile star opens a lazy linkless menu and leaves immediate Add/Remove to the user');
 }

@@ -798,3 +798,119 @@ test('首页将特别关注 Tab 排到「正在关注」左侧（通过外层 fl
     dom.window.close();
   }
 });
+
+async function webList(t, { profile = false, label = 'Add/remove from Lists', role = 'dialog',
+  legacyLink = false, mode = 'save', ack = true, lazy = false } = {}) {
+  const more = '<button id="more" data-slot="xds-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="More">…</button>';
+  const html = '<nav><a href="/me" aria-label="Profile">Me</a></nav><main>' + (profile
+    ? '<div><div>' + more + '</div><div><h1>Alice</h1><span dir="ltr">@alice</span><div><a href="/alice/followers">Followers</a></div></div></div><article>' + more.replace('more','decoy') + '</article>'
+    : '<article><div class="@container/post"><div id="r-author"><a href="/alice">Alice</a></div><a id="r-time" href="/alice/status/33">1h</a>' + more + '</div></article>') + '</main>';
+  const { w, sendLists } = setupPage({ html, url: profile ? 'https://x.com/alice' : 'https://x.com/home' });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  const nativeTimeout = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => nativeTimeout(fn, [2500, 8000].includes(delay) ? 300 : delay, ...args);
+  api.bindList({ id: '222', name: 'VIP', mode: 'Private' });
+  const doc = w.document;
+  const counts = { open: 0, check: 0, save: 0, unsafe: 0 };
+  const trigger = doc.querySelector('#more');
+  trigger.onclick = () => {
+    if (trigger.ariaExpanded === 'true') {
+      trigger.ariaExpanded = 'false';
+      doc.querySelector('[role="menu"]')?.remove();
+      return;
+    }
+    trigger.ariaExpanded = 'true';
+    const menu = doc.createElement('div');
+    menu.role = 'menu';
+    menu.innerHTML = '<div role="menuitem">Add/remove from Highlights</div>';
+    menu.firstChild.onclick = () => counts.unsafe++;
+    doc.body.append(menu);
+    function populate() {
+      const item = doc.createElement(legacyLink ? 'a' : 'div');
+      if (legacyLink) item.href = '/i/lists/add_member';
+      item.role = 'menuitem';
+      item.textContent = label;
+      menu.append(item);
+      item.onclick = event => {
+        event.preventDefault();
+        counts.open++;
+        trigger.ariaExpanded = 'false';
+        menu.setAttribute('data-ending-style', '');
+        w.setTimeout(() => menu.remove(), 35);
+        if (mode === 'page') {
+          w.history.pushState(null, '', '/i/lists/add_member?user_id=555');
+          doc.querySelector('main').innerHTML = '<button aria-pressed="false">Add</button>';
+          return;
+        }
+        const dialog = doc.createElement('div');
+        dialog.role = role;
+        doc.body.append(dialog);
+        if (mode === 'immediate') {
+          dialog.innerHTML = '<span>VIP</span><button aria-pressed="false">Add</button>';
+          dialog.querySelector('button').onclick = () => counts.unsafe++;
+          return;
+        }
+        const cell = doc.createElement('div');
+        cell.role = 'checkbox';
+        cell.ariaChecked = mode === 'mixed' ? 'mixed' : String(mode === 'unsaved');
+        cell.textContent = 'VIP';
+        if (mode === 'wrong-list') cell.innerHTML = '<a href="/i/lists/999">VIP</a>';
+        const save = doc.createElement('button');
+        save.textContent = mode === 'unknown' ? 'Delete' : 'Save';
+        save.disabled = true;
+        cell.onclick = () => {
+          counts.check++;
+          cell.ariaChecked = String(cell.ariaChecked !== 'true');
+          save.disabled = mode === 'stuck' || cell.ariaChecked === 'false';
+        };
+        save.onclick = () => {
+          counts.save++;
+          if (ack) sendLists({ kind: 'member-mutation', action: 'add', listId: '222', userId: ack === 'wrong' ? '999' : '555', ok: true });
+          dialog.remove();
+        };
+        dialog.append(cell, save);
+        if (mode === 'duplicate') dialog.append(cell.cloneNode(true));
+        sendLists({ kind: 'memberships', targetUserId: '555', lists: [] });
+        sendLists({ kind: 'ownerships', targetUserId: '555', lists: [{ id: '222', name: 'VIP', mode: 'Private', isMember: false }] });
+      };
+    }
+    if (lazy) w.setTimeout(populate, 35); else populate();
+  };
+  await tick(45);
+  const context = profile ? 'profile' : 'tweet';
+  const button = doc.querySelector('[data-xfc-special-follow][data-xfc-context="' + context + '"]');
+  assert.ok(button, 'star on ' + context);
+  await api.toggle({ button, article: profile ? null : doc.querySelector('article'), handle: 'alice', context });
+  assert.equal(counts.unsafe, 0);
+  assert.equal(doc.documentElement.hasAttribute('data-xfc-list-menu'), false);
+  return { doc, counts, member: api.isMember('alice'), state: api.state('alice')?.status };
+}
+
+for (const profile of [false, true]) test('linkless list entry, delayed menu and explicit matching result on ' + (profile ? 'profile' : 'post'), async t => {
+  const result = await webList(t, { profile, role: profile ? 'alertdialog' : 'dialog', label: profile ? '从列表中添加/移除' : 'Add/remove from Lists', lazy: true });
+  assert.equal(result.counts.save, 1);
+  assert.equal(result.member, true);
+});
+
+for (const mode of ['immediate', 'page', 'unknown', 'mixed', 'duplicate', 'wrong-list', 'unsaved']) test('leave native list UI untouched for ' + mode, async t => {
+  const r = await webList(t, { mode, legacyLink: mode === 'unknown' || mode === 'mixed' });
+  assert.equal(r.counts.open, 1);
+  assert.equal(r.counts.check, 0);
+  assert.equal(r.counts.save, 0);
+  assert.equal(r.member, false);
+  assert.ok(r.doc.querySelector('[role="dialog"], main button[aria-pressed="false"]'));
+  assert.match(r.doc.querySelector('[data-xfc-special-toast]').textContent, /手动/);
+});
+for (const ack of [false, 'wrong']) test('closing a picker cannot confirm a save, result ' + ack, async t => {
+  const r = await webList(t, { legacyLink: true, ack });
+  assert.equal(r.counts.save, 1);
+  assert.equal(r.member, false);
+  assert.notEqual(r.state, 'done');
+});
+test('failed save enablement leaves no unsaved tick', async t => {
+  const r = await webList(t, { mode: 'stuck', legacyLink: true });
+  assert.equal(r.counts.save, 0);
+  assert.equal(r.doc.querySelector('[role="checkbox"]').ariaChecked, 'false');
+  assert.equal(r.member, false);
+});

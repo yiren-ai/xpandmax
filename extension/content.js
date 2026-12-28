@@ -1305,7 +1305,7 @@
 
       const profileHandle = currentProfilePageHandle();
       const userActions = profileHandle && profileHandle !== ownHandle
-        ? document.querySelector('[data-testid="primaryColumn"] [data-testid="userActions"]')
+        ? specialFollow.profileTrigger(profileHandle)
         : null;
       if (userActions?.parentElement) {
         let button = [...userActions.parentElement.children].find(child => child.hasAttribute('data-xfc-special-follow')) || null;

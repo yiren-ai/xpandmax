@@ -22,7 +22,6 @@
   let storageLoaded = false;
   const pendingListMessages = [];
   let active = false;
-  let activeTarget = null;
   let networkSeq = 0;
   let lastOwnershipsEvent = null;
   let lastMembershipsEvent = null;
@@ -357,26 +356,17 @@
       const viewerHint = rawLists.find(item => item?.ownerHandle)?.ownerHandle || '';
       mergeKnownLists(rawLists, true, viewerHint);
       if (data.kind === 'ownerships') {
-        const hasExplicitFlags = rawLists.some(item => typeof item?.isMember === 'boolean');
-        const memberIds = new Set(rawLists.filter(item => item?.isMember === true).map(item => item.id));
         const ownedIds = new Set(rawLists.map(item => item?.id).filter(Boolean));
-        lastOwnershipsEvent = { seq: networkSeq, targetUserId: data.targetUserId || '', memberIds, ownedIds, at: now };
-        const bound = getBoundList();
-        if (hasExplicitFlags && activeTarget?.handle && bound && ownedIds.has(bound.id)) {
-          setMemberCached(activeTarget.handle, memberIds.has(bound.id));
-        }
+        const membership = new Map(rawLists.filter(item => typeof item?.isMember === 'boolean')
+          .map(item => [item.id, item.isMember]));
+        lastOwnershipsEvent = { seq: networkSeq, targetUserId: data.targetUserId || '', ownedIds, membership };
       }
       notifyNetwork();
       return;
     }
     if (data.kind === 'memberships') {
-      const rawLists = Array.isArray(data.lists) ? data.lists : [];
-      const memberIds = new Set(rawLists.map(item => item?.id).filter(Boolean));
-      lastMembershipsEvent = { seq: networkSeq, targetUserId: data.targetUserId || '', memberIds, at: now };
-      const bound = getBoundList();
-      if (activeTarget?.handle && bound) {
-        setMemberCached(activeTarget.handle, memberIds.has(bound.id));
-      }
+      // An unrelated picker response must never change the cached author.
+      lastMembershipsEvent = { seq: networkSeq, targetUserId: data.targetUserId || '' };
       notifyNetwork();
       return;
     }
@@ -390,7 +380,7 @@
       if (data.list) mergeKnownLists([data.list], false);
       lastMutationEvent = {
         seq: networkSeq,
-        action: data.action === 'remove' ? 'remove' : 'add',
+        action: data.action,
         listId: data.listId || '',
         userId: data.userId || '',
         ok: data.ok === true,
@@ -578,6 +568,7 @@
 
   function extractCheckboxListName(cell) {
     if (!cell) return '';
+    if (cell.hasAttribute('aria-label')) return cell.getAttribute('aria-label').trim();
     for (const span of cell.querySelectorAll('div[dir="ltr"] span')) {
       if (span.closest('a[role="link"]')) continue;
       const text = span.textContent?.trim();
@@ -592,13 +583,13 @@
     const buttons = [...dialog.querySelectorAll('button')].filter(btn =>
       btn.getAttribute('data-testid') !== 'app-bar-close' && !btn.closest('[data-testid="listCell"]')
     );
-    const byLabel = buttons.find(btn => SAVE_LABELS.has(normalizeText(btn.textContent)));
-    if (byLabel) return byLabel;
-    return buttons.length === 1 ? buttons[0] : null;
+    const matches = buttons.filter(btn => !btn.closest('[role="checkbox"]')
+      && SAVE_LABELS.has(normalizeText(btn.textContent)));
+    return matches.length === 1 ? matches[0] : null;
   }
 
   function isButtonEnabled(button) {
-    return Boolean(button?.isConnected && !button.disabled && button.getAttribute('aria-disabled') !== 'true');
+    return Boolean(button?.isConnected && !button.disabled && !button.matches(closing) && button.getAttribute('aria-disabled') !== 'true');
   }
 
   function waitFor(check, timeout, signal, timeoutMessage = tr('未确认特别关注结果，请稍后重试')) {
@@ -623,7 +614,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-expanded', 'aria-checked', 'aria-disabled', 'disabled', 'role', 'href', 'data-testid']
+        attributeFilter: ['data-closed', 'data-ending-style', 'aria-expanded', 'aria-checked', 'aria-disabled', 'disabled', 'role', 'href', 'data-testid']
       });
       window.addEventListener('xpandmax:specialfollow-net', inspect);
       signal.addEventListener('abort', abort, { once: true });
@@ -632,16 +623,58 @@
     });
   }
 
-  function findAddMemberLink(menu) {
-    if (!menu) return null;
-    return [...menu.querySelectorAll('[role="menuitem"]')].find(node => {
-      const href = node.getAttribute('href') || node.querySelector('a[href]')?.getAttribute('href') || '';
-      return href === '/i/lists/add_member' || href.startsWith('/i/lists/add_member?');
-    }) || null;
+  // The profile page has several More buttons. Require the route's own
+  // account header and exclude navigation, timeline and suggested users.
+  function profileTrigger(handle) {
+    const legacy = document.querySelector('[data-testid="primaryColumn"] [data-testid="userActions"]');
+    if (legacy) return legacy;
+    const viewer = detectViewerHandle();
+    if (!viewer || viewer === handle || location.pathname.split('/')[1]?.toLowerCase() !== handle) return null;
+    const matches = new Set();
+    for (const link of document.querySelectorAll('main a[href$="/followers"], main a[href$="/verified_followers"]')) {
+      if (link.origin !== location.origin || link.pathname.split('/')[1]?.toLowerCase() !== handle
+        || link.closest('article, aside, nav, [role="dialog"], [role="alertdialog"]')) continue;
+      const section = link.parentElement?.parentElement;
+      if (!section?.querySelector('h1') || ![...section.querySelectorAll('span[dir="ltr"]')]
+        .some(n => normalizeText(n.textContent) === '@' + handle)) continue;
+      for (const button of section.parentElement.querySelectorAll('button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]')) {
+        if (/^(?:More|更多)$/i.test(button.getAttribute('aria-label'))
+          && !button.closest('article, aside, nav, [role="tablist"], [role="dialog"], [role="alertdialog"]')) matches.add(button);
+      }
+    }
+    return matches.size === 1 ? [...matches][0] : null;
   }
 
+  function findAddMemberItem(menu) {
+    const matches = [...menu.querySelectorAll('[role="menuitem"]')].filter(node => {
+      if (node.closest('[role="menu"]') !== menu || !isButtonEnabled(node)) return false;
+      const href = node.getAttribute('href') ?? node.querySelector('a[href]')?.getAttribute('href');
+      if (href != null) return href === '/i/lists/add_member' || href.startsWith('/i/lists/add_member?');
+      return ['add/remove from lists', '从列表中添加/移除'].includes(normalizeText(node.textContent));
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  const closing = '[data-ending-style], [data-closed], [hidden], [aria-hidden="true"]';
   function findNativeDialog() {
-    return [...document.querySelectorAll('[role="dialog"]')].find(node => !node.hasAttribute('data-xfc-special-modal')) || null;
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+      .filter(node => !node.hasAttribute('data-xfc-special-modal') && !node.matches(closing));
+    return dialogs.length === 1 ? dialogs[0] : null;
+  }
+
+  function uniqueCell(dialog, bound) {
+    if (!dialog.isConnected || dialog.matches(closing) || dialog.querySelector('button[aria-pressed]')
+      || getBoundList()?.id !== bound.id || getBoundList()?.name !== bound.name
+      || getKnownLists().some(list => list.name === bound.name && list.id !== bound.id)) return null;
+    const matches = [...dialog.querySelectorAll('[role="checkbox"]')].filter(cell =>
+      extractCheckboxListName(cell) === bound.name);
+    if (matches.length !== 1) return null;
+    const cell = matches[0];
+    if (!isButtonEnabled(cell) || !['true', 'false'].includes(cell.getAttribute('aria-checked'))) return null;
+    for (const link of cell.querySelectorAll('a[href*="/i/lists/"]')) {
+      if (link.origin !== location.origin || link.pathname !== '/i/lists/' + bound.id) return null;
+    }
+    return cell;
   }
 
   async function toggle({ button, article, context = 'tweet', handle: rawHandle }) {
@@ -660,8 +693,7 @@
     if (context === 'profile') {
       const pathHandle = location.pathname.match(/^\/([a-zA-Z0-9_]{1,15})(?:\/|$)/)?.[1]?.toLowerCase() || '';
       if (pathHandle !== handle) return;
-      trigger = document.querySelector('[data-testid="primaryColumn"] [data-testid="userActions"]')
-        || document.querySelector('[data-testid="userActions"]');
+      trigger = profileTrigger(handle);
     } else {
       if (!article?.isConnected) return;
       header = globalThis.xpandmaxWebPost?.(article)?.header || article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
@@ -672,8 +704,9 @@
 
     if (document.documentElement.hasAttribute('data-xfc-follow-menu')
       || document.documentElement.hasAttribute('data-xfc-list-menu')
-      || document.querySelector('[role="menu"]')
-      || findNativeDialog()) {
+      || document.documentElement.hasAttribute('data-xfc-block-menu')
+      || [...document.querySelectorAll('[role="menu"]')].some(menu => !menu.matches(closing))
+      || document.querySelector('[role="dialog"], [role="alertdialog"]')) {
       updateActionState(handle, 'error', tr('请先关闭当前打开的菜单或弹窗，再点击特别关注'));
       showToast(tr('请先关闭当前打开的菜单或弹窗，再点击特别关注'), 'warn');
       return;
@@ -681,14 +714,18 @@
 
     const desired = !isMember(handle);
     active = true;
-    activeTarget = { handle, listId: bound.id };
     const aborter = new AbortController();
     let ownedMenu = null;
     let ownedDialog = null;
-    let handedOffToUser = false;
-    let closeRequested = false;
+    let pickerOpened = false;
+    let changedCell = null;
     let saveSubmitted = false;
-    let mutationConfirmed = false;
+    const manual = () => {
+      document.documentElement.removeAttribute('data-xfc-list-menu');
+      const message = tr('请在 X 中手动核对并更新列表「{name}」', { name: bound.name });
+      updateActionState(handle, 'manual', message);
+      showToast(message, 'info');
+    };
     const cancelOnLeave = () => aborter.abort();
     window.addEventListener('pagehide', cancelOnLeave, { once: true });
     updateActionState(handle, 'pending', desired ? tr('正在加入特别关注…') : tr('正在移出特别关注…'));
@@ -697,20 +734,28 @@
       // 复用 X 原生菜单的「从列表中添加/移除」入口，不读授权头、不伪造写入请求。
       document.documentElement.setAttribute('data-xfc-list-menu', '');
       trigger.click();
-      ownedMenu = await waitFor(() => {
+      const addItem = await waitFor(() => {
         if (trigger.getAttribute('aria-expanded') !== 'true') return false;
-        return document.querySelector('[role="menu"]');
-      }, 2500, aborter.signal, tr('未打开 X 操作菜单，请重试'));
-
-      const addLink = findAddMemberLink(ownedMenu);
-      if (!addLink) {
-        throw new Error(tr('当前菜单没有「从列表中添加/移除」入口'));
+        const menus = [...document.querySelectorAll('[role="menu"]')].filter(node => !node.matches(closing));
+        if (menus.length !== 1) return false;
+        ownedMenu = menus[0];
+        return findAddMemberItem(ownedMenu);
+      }, 2500, aborter.signal, tr('当前菜单没有「从列表中添加/移除」入口'));
+      if (!button.isConnected || !trigger.isConnected || !ownedMenu.contains(addItem) || ownedMenu.matches(closing)
+        || !isButtonEnabled(addItem) || (context === 'profile'
+        ? profileTrigger(handle) !== trigger
+        : primaryCaret(article) !== trigger || !headerMatchesHandle(header, handle))) {
+        throw new Error(tr('页面中的作者已变化，请重新点击'));
       }
-
       const beforeOpenSeq = networkSeq;
-      addLink.click();
-
-      ownedDialog = await waitFor(() => findNativeDialog(), 6000, aborter.signal, tr('未打开列表选择弹窗，请重试'));
+      pickerOpened = true;
+      addItem.click();
+      const picker = await waitFor(() => {
+        if (!trigger.isConnected) return 'page';
+        return findNativeDialog();
+      }, 6000, aborter.signal, tr('未打开列表选择弹窗，请重试'));
+      if (picker === 'page') return manual();
+      ownedDialog = picker;
 
       let checkboxesSeenAt = 0;
       let networkReadyAt = 0;
@@ -728,11 +773,15 @@
         const abort = () => { cleanup(); reject(new Error(tr('页面已切换，操作已取消'))); };
         const finish = value => { cleanup(); resolve(value); };
         const inspect = () => {
+          if (!trigger.isConnected || ownedDialog.matches(closing)) return finish({ kind: 'manual' });
           if (!ownedDialog.isConnected) {
             cleanup();
             reject(new Error(tr('列表弹窗已关闭')));
             return;
           }
+          // Current X web Add/Remove buttons write immediately. Do not click
+          // them or treat their pressed state as a confirmed membership.
+          if (ownedDialog.querySelector('button[aria-pressed]')) return finish({ kind: 'manual' });
           const checkboxes = [...ownedDialog.querySelectorAll('[data-testid="listCell"][role="checkbox"], [role="checkbox"]')];
           const gotOwnerships = Boolean(lastOwnershipsEvent && lastOwnershipsEvent.seq > beforeOpenSeq);
           const gotMemberships = Boolean(lastMembershipsEvent && lastMembershipsEvent.seq > beforeOpenSeq);
@@ -754,7 +803,7 @@
               const fresh = [...ownedDialog.querySelectorAll('[data-testid="listCell"][role="checkbox"], [role="checkbox"]')];
               if (fresh.length) finish({ kind: 'ready', checkboxes: fresh });
             }, 250);
-          } else if (!checkboxesSeenAt) {
+          } else if (!checkboxesSeenAt && !networkReadyAt) {
             checkboxesSeenAt = Date.now();
             settleTimer = setTimeout(() => {
               const fresh = [...ownedDialog.querySelectorAll('[data-testid="listCell"][role="checkbox"], [role="checkbox"]')];
@@ -763,20 +812,21 @@
           }
         };
         observer = new MutationObserver(inspect);
-        observer.observe(ownedDialog, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-checked', 'role', 'data-testid'] });
+        observer.observe(document, { childList: true, subtree: true, attributes: true,
+          attributeFilter: ['aria-checked', 'aria-pressed', 'role', 'data-testid', 'data-closed', 'data-ending-style'] });
         window.addEventListener('xpandmax:specialfollow-net', inspect);
         aborter.signal.addEventListener('abort', abort, { once: true });
         timer = setTimeout(() => {
           const fresh = [...ownedDialog.querySelectorAll('[data-testid="listCell"][role="checkbox"], [role="checkbox"]')];
           if (fresh.length) finish({ kind: 'ready', checkboxes: fresh });
-          else { cleanup(); reject(new Error(tr('列表弹窗加载超时，请重试'))); }
-        }, 8000);
+          else finish({ kind: 'manual' });
+        }, 2500);
         inspect();
       });
 
+      if (readyResult.kind === 'manual') return manual();
       if (readyResult.kind === 'empty') {
         document.documentElement.removeAttribute('data-xfc-list-menu');
-        handedOffToUser = true;
         updateActionState(handle, 'error', tr('当前账号暂无列表，请先创建私密列表'));
         showToast(tr('当前账号暂无列表，请先创建一个私密列表'), 'warn');
         return;
@@ -785,7 +835,6 @@
       const matches = readyResult.checkboxes.filter(cell => extractCheckboxListName(cell) === bound.name);
       if (matches.length !== 1) {
         document.documentElement.removeAttribute('data-xfc-list-menu');
-        handedOffToUser = true;
         const msg = matches.length > 1
           ? tr('发现多个名为「{name}」的列表，请在弹窗中手动勾选', { name: bound.name })
           : tr('未在弹窗中找到「{name}」，请手动勾选或在插件里重新绑定', { name: bound.name });
@@ -794,13 +843,20 @@
         return;
       }
 
-      const targetCell = matches[0];
+      const ids = [lastMembershipsEvent, lastOwnershipsEvent]
+        .filter(event => event?.seq > beforeOpenSeq && event.targetUserId).map(event => event.targetUserId);
+      if (new Set(ids).size > 1 || (lastOwnershipsEvent?.seq > beforeOpenSeq && !lastOwnershipsEvent.ownedIds.has(bound.id))) return manual();
+      const targetCell = uniqueCell(ownedDialog, bound);
+      if (!targetCell || targetCell !== matches[0] || !trigger.isConnected
+        || ownedDialog !== findNativeDialog()) return manual();
       const currentlyChecked = targetCell.getAttribute('aria-checked') === 'true';
+      const confirmed = lastOwnershipsEvent?.seq > beforeOpenSeq ? lastOwnershipsEvent.membership.get(bound.id) : undefined;
+      if (confirmed !== undefined && confirmed !== currentlyChecked) return manual();
       if (currentlyChecked === desired) {
+        if (confirmed !== desired) return manual();
         setMemberCached(handle, currentlyChecked);
         const closeBtn = ownedDialog.querySelector('[data-testid="app-bar-close"]');
         if (closeBtn?.isConnected) {
-          closeRequested = true;
           closeBtn.click();
           await waitFor(() => !ownedDialog.isConnected, 1500, aborter.signal).catch(() => {});
         }
@@ -809,6 +865,9 @@
         return;
       }
 
+      const save = findSaveButton(ownedDialog);
+      if (!save || ownedDialog.matches(closing)) return manual();
+      changedCell = targetCell;
       targetCell.click();
       const saveBtn = await waitFor(() => {
         if (!ownedDialog.isConnected) throw new Error(tr('列表弹窗提前关闭'));
@@ -817,52 +876,43 @@
         return isButtonEnabled(candidate) ? candidate : false;
       }, 2500, aborter.signal, tr('列表勾选状态未生效，请重试'));
 
+      if (!trigger.isConnected || saveBtn !== save || uniqueCell(ownedDialog, bound) !== targetCell
+        || findNativeDialog() !== ownedDialog || !isButtonEnabled(saveBtn)) {
+        throw new Error(tr('列表勾选状态未生效，请重试'));
+      }
       const beforeSaveSeq = networkSeq;
       saveSubmitted = true;
       saveBtn.click();
 
       const expectedAction = desired ? 'add' : 'remove';
-      const saveOutcome = await waitFor(() => {
-        if (lastMutationEvent && lastMutationEvent.seq > beforeSaveSeq) {
-          if (!lastMutationEvent.listId || lastMutationEvent.listId === bound.id) {
-            if (lastMutationEvent.action === expectedAction) {
-              if (!lastMutationEvent.ok) throw new Error(tr('X 未保存列表修改，请稍后重试'));
-              return 'mutation';
-            }
-          }
-        }
-        if (!ownedDialog.isConnected && location.pathname !== '/i/lists/add_member') {
-          return 'closed';
-        }
-        return false;
+      await waitFor(() => {
+        const result = lastMutationEvent;
+        if (!result || result.seq <= beforeSaveSeq || result.listId !== bound.id
+          || result.action !== expectedAction || (ids.length && result.userId !== ids[0])) return false;
+        if (!result.ok) throw new Error(tr('X 未保存列表修改，请稍后重试'));
+        return true;
       }, 8000, aborter.signal, tr('未确认列表保存结果，请稍后重试'));
-      if (saveOutcome === 'mutation') {
-        mutationConfirmed = true;
-        if (ownedDialog.isConnected) {
-          await waitFor(() => !ownedDialog.isConnected, 1800, aborter.signal).catch(() => {});
-        }
+      if (ownedDialog.isConnected) {
+        await waitFor(() => !ownedDialog.isConnected, 1800, aborter.signal).catch(() => {});
       }
-
+      if (getBoundList()?.id !== bound.id) return manual();
       setMemberCached(handle, desired);
       updateActionState(handle, 'done', desired ? tr('已加入「{name}」', { name: bound.name }) : tr('已移出「{name}」', { name: bound.name }));
       showToast(desired ? tr('已将 @{h} 加入特别关注', { h: handle }) : tr('已将 @{h} 移出特别关注', { h: handle }), 'success');
     } catch (error) {
+      if (pickerOpened && !saveSubmitted && !aborter.signal.aborted) {
+        if (changedCell?.isConnected && ownedDialog?.contains(changedCell) && changedCell.getAttribute('aria-checked') === String(desired)
+          && extractCheckboxListName(changedCell) === bound.name) changedCell.click();
+        return manual();
+      }
       updateActionState(handle, 'error', error.message || tr('特别关注操作失败'));
       showToast(error.message || tr('特别关注操作失败'), 'warn');
     } finally {
       aborter.abort();
-      if (!handedOffToUser) {
-        if (!closeRequested && !(saveSubmitted && mutationConfirmed) && ownedDialog?.isConnected) {
-          const closeBtn = ownedDialog.querySelector('[data-testid="app-bar-close"]');
-          if (closeBtn?.isConnected) closeBtn.click();
-        }
-        if (ownedMenu?.isConnected && trigger?.isConnected && trigger.getAttribute('aria-expanded') === 'true') {
-          trigger.click();
-        }
-      }
+      if (!pickerOpened && ownedMenu?.isConnected && !ownedMenu.matches(closing)
+        && trigger?.isConnected && trigger.getAttribute('aria-expanded') === 'true') trigger.click();
       document.documentElement?.removeAttribute('data-xfc-list-menu');
       window.removeEventListener('pagehide', cancelOnLeave);
-      activeTarget = null;
       active = false;
     }
   }
@@ -871,7 +921,8 @@
     if (!isHomePath()) return null;
     const container = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
     const tablists = [...container.querySelectorAll('[role="tablist"]')];
-    return tablists.find(list => list.querySelectorAll('[role="tab"]').length >= 2) || null;
+    return tablists.find(list => list.querySelector('[role="tab"][data-pinned-timeline="for-you"]'))
+      || tablists.find(list => list.querySelectorAll('[role="tab"]').length >= 2) || null;
   }
 
   function recordActiveRegularHomeTab() {
@@ -1138,6 +1189,7 @@
     isFeatureEnabled,
     isAutoSwitchEnabled,
     getBoundList,
+    profileTrigger,
     getKnownLists,
     isMember,
     memberCount,

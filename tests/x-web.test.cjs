@@ -14,20 +14,21 @@ function setup(t) {
   w.postMessage = data => messages.push(JSON.parse(JSON.stringify(data)));
   w.fetch = async (url, { json }) => ({ url, ok: true, clone: () => ({ json: async () => json }) });
   w.XMLHttpRequest = class extends w.EventTarget {
+    open(method, url) { this.responseURL = url; }
     send() { this.dispatchEvent(new w.Event('loadend')); }
   };
   w.eval(bridge);
   return { w, messages };
 }
 
-test('web client accepts only the required HTTPS host and named operations, for fetch and XHR', async t => {
+test('web client accepts only the required HTTPS host and GraphQL path shape, for fetch and XHR', async t => {
   const { w, messages } = setup(t);
   const json = { core: { screen_name: 'fixture' }, relationship_counts: { followers: 43 } };
   for (const url of [
     'http://api.x.com/graphql/key/HomeTimeline', 'https://api.x.com.evil.example/graphql/key/HomeTimeline',
     'https://api.x.com:8443/graphql/key/HomeTimeline', 'https://unrelated.example/graphql/key/HomeTimeline',
-    api + '/graphql/key/HomeTimeline/other', api + '/graphql/key/DirectMessages',
-    api + '/graphql/key/Other?op=/graphql/key/HomeTimeline', api + '/1.1/session/update.json',
+    api + '/graphql/key/HomeTimeline/other', api + '/graphql//DirectMessages',
+    api + '/other/key/Other?op=/graphql/key/HomeTimeline', api + '/1.1/session/update.json',
     api + '/1.1/guest/activate.json', api + '/1.1/help/settings.json', api + '/1.1/hashflags.json',
     api + '/1.1/friendships/list.json', api + '/1.1/blocks/create.json/extra'
   ]) {
@@ -92,3 +93,156 @@ test('new list paths preserve ownership and member mutation scope', async t => {
   assert.equal(lists[0].lists[0].ownerHandle, 'fixture_me');
   assert.deepEqual([lists[1].kind, lists[1].ok, lists[1].listId, lists[1].userId], ['member-mutation', true, '101', '42']);
 });
+
+const list = { rest_id: '321', id: 'TGlzdDozMjE=', name: 'VIP', accessibility: 'Private', is_member: false };
+const alice = { core: { screen_name: 'Alice' }, relationship_counts: { followers: 20 }, relationship_perspectives: { following: true } };
+const web = name => api + '/graphql/id/' + name;
+const body = JSON.stringify({ variables: { listId: '321', userId: '88', other: 'do-not-forward' } });
+
+test('renamed web queries, partial profiles and fresh cache replay preserve relationship fields', async t => {
+  const { w, messages } = setup(t);
+  await w.fetch(web('HomeLatestTimelineQuery'), { json: { data: { home: { home_timeline_urt: [alice] } } } });
+  await wait();
+  await w.fetch(web('someFutureComponentQuery'), { json: { data: { result: {
+    core: alice.core, profile_bio: { description: 'bio' }, relationship_counts: { followers: null },
+    relationship_perspectives: { following: null } } } } });
+  await wait();
+  w.dispatchEvent(new w.MessageEvent('message', { origin: w.location.origin, source: w, data: { channel: 'x-follower-count-v1', type: 'ready' } }));
+  const user = messages.at(-1)?.users[0];
+  assert.deepEqual([user?.count, user?.following, user?.bio], [20, true, 'bio']);
+});
+
+test('private responses, invalid JSON and multipart data do not publish account or post events', async t => {
+  const { w, messages } = setup(t);
+  for (const [op, root] of [['PaymentsWebHostQuery','get_payments_client_config'], ['phoneQuery','phone'],
+    ['login_verificationQuery','login_verification'], ['dmReportMessageListSlotQuery','dm_report_message_list']]) {
+    const json = { data: { viewer: { [root]: { user: alice, description: 'private', phone_number: 'private' } } } };
+    await w.fetch(web(op), { json });
+    await w.fetch(web('OtherComponent'), { json });
+  }
+  for (const responseText of ['not-json', '--boundary\\r\\n{}', '{"data":{}}\\n{}']) {
+    Object.assign(new w.XMLHttpRequest(), { responseURL: web('OtherComponent'), status: 200, responseType: 'text', responseText }).send();
+  }
+  await wait();
+  assert.deepEqual(messages, []);
+});
+
+test('only four GraphQL mutations access a body, never request headers', async t => {
+  const { w } = setup(t);
+  const reads = [];
+  for (const name of ['HomeTimeline','pinnedTimelinesQuery','listAddMemberSlotQuery','listTimelinesQuery',
+    'ListAddMember','ListRemoveMember','ListMemberAdd','setListMembershipRemoveMutation','FakeListAddMember']) {
+    await w.fetch(web(name), { json: { data: {} }, get headers() { reads.push('headers'); },
+      get body() { reads.push(name); return body; } });
+  }
+  await w.fetch('https://other.example/graphql/id/ListMemberAdd', { json: {}, get body() { reads.push('other'); } });
+  await wait();
+  assert.deepEqual(reads, ['ListAddMember','ListRemoveMember','ListMemberAdd','setListMembershipRemoveMutation']);
+});
+
+test('read pinned and ownership roots, with raw and Relay aliases, but never a base64 ID', async t => {
+  const { w, messages } = setup(t);
+  await w.fetch(web('pinnedTimelinesQuery'), { json: { data: { pinned_timelines: { pinned_timelines: [
+    { __typename: 'ListPinnedTimeline', list: { name: 'VIP', rest_id: '321', id: list.id } },
+    { __typename: 'ListPinnedTimeline', list: { name: 'Ignore', id: list.id } }] } } } });
+  for (const alias of [true, false]) {
+    const slice = { items: [{ list }, { list: { ...list, rest_id: list.id } }] };
+    const user = { ownerships_slice: alias ? { slice } : slice };
+    const result = alias ? { user } : user;
+    await w.fetch(web('listAddMemberSlotQuery') + '?variables=' + encodeURIComponent(JSON.stringify({ userId: '88', viewerId: '99' })),
+      { json: { data: { user_result_by_rest_id: { result } } } });
+  }
+  await wait();
+  const events = messages.filter(m => m.type === 'lists');
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[0].lists, [{ id: '321', name: 'VIP', pinned: true }]);
+  for (const e of events.slice(1)) {
+    assert.equal(e.targetUserId, '88');
+    assert.deepEqual(e.lists, [{ id: '321', name: 'VIP', mode: 'Private', isMember: false }]);
+  }
+});
+
+test('list members and posts use the correct root, skip unrelated authors, and preserve partial pages', async t => {
+  const { w, messages } = setup(t);
+  const user = { __typename: 'TimelineUser', user_results: { result: alice } };
+  const tweet = { __typename: 'TimelineTweet', tweet_results: { result: { core: { user_results: { result: alice } } } } };
+  const json = { data: { list_by_rest_id_v2: { members_timeline: [user], tweets_timeline: [tweet] } } };
+  await w.fetch(web('unknownListQuery') + '?variables=' + encodeURIComponent(JSON.stringify({ listId: '321', cursor: 'page2' })), { json });
+  await w.fetch(web('unknownListQuery'), { json });
+  await wait();
+  const events = messages.filter(m => m.type === 'lists');
+  assert.deepEqual(events.map(m => [m.kind, m.listId, m.handles, m.complete]), [
+    ['members', '321', ['alice'], false], ['timeline', '321', ['alice'], undefined]]);
+});
+
+test('new mutation success requires request IDs, expected root and no errors', async t => {
+  const { w, messages } = setup(t);
+  const add = { list_member_add_v4: { __typename: 'AddListMemberSuccessResult' } };
+  const remove = { list_member_remove_v3: { __typename: 'List' } };
+  for (const [op, data, errors] of [['ListMemberAdd', add], ['ListMemberAdd', { list_member_add_v4: {
+    __typename: 'AddListMemberInvalidRequestResult', add_list_member_invalid_request_reason: 'MaxMembersExceeded' } }],
+    ['ListMemberAdd', add, [{}]], ['setListMembershipRemoveMutation', remove],
+    ['setListMembershipRemoveMutation', remove, [{}]], ['setListMembershipRemoveMutation', { list_member_remove_v3: null }]]) {
+    await w.fetch(web(op), { json: { data, errors }, body });
+  }
+  await wait();
+  const events = messages.filter(m => m.kind === 'member-mutation');
+  assert.deepEqual(events.map(e => e.ok), [true, false, false, true, false, false]);
+  assert.ok(events.every(e => e.userId === '88' && e.listId === '321'));
+  assert.ok(!JSON.stringify(messages).includes('do-not-forward'));
+});
+
+test('XHR reads mutation IDs only for the URL seen at open and resets when reused', t => {
+  const { w, messages } = setup(t);
+  const xhr = Object.assign(new w.XMLHttpRequest(), { status: 200, responseType: 'json',
+    response: { data: { list_member_add_v4: { __typename: 'AddListMemberSuccessResult' } } } });
+  const nativeParse = w.JSON.parse;
+  let bodyReads = 0;
+  w.JSON.parse = value => {
+    if (value === body) bodyReads++;
+    return nativeParse(value);
+  };
+  xhr.open('POST', web('ListMemberAdd'));
+  xhr.send(body);
+  xhr.open('POST', web('listMembersQuery'));
+  xhr.send(body);
+  xhr.open('POST', 'https://other.example/graphql/id/ListMemberAdd');
+  xhr.send(body);
+  assert.equal(bodyReads, 1);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].userId, '88');
+  assert.equal(messages[0].ok, true);
+  assert.doesNotMatch(JSON.stringify(messages), /do-not-forward/);
+});
+
+test('new member responses without matching positive identifiers or with malformed variables cannot confirm a write', async t => {
+  const { w, messages } = setup(t);
+  const json = { data: { list_member_add_v4: { __typename: 'AddListMemberSuccessResult' } } };
+  for (const value of ['{}', 'invalid', JSON.stringify({ variables: { listId: list.id, userId: '88' } }),
+    JSON.stringify({ variables: { listId: '321', userId: 88 } })]) {
+    await w.fetch(web('ListMemberAdd'), { body: value, json });
+  }
+  await wait();
+  assert.deepEqual(messages, []);
+});
+
+test('new profile fields take precedence over stale legacy copies and missing fields cannot reset the result', async t => {
+  const { w, messages } = setup(t);
+  await w.fetch(web('followingQuery'), { json: { data: { result: { ...alice, legacy: {
+    screen_name: 'Alice', following: false, followers_count: 0 } } } } });
+  await wait();
+  const first = messages[0].users[0];
+  assert.deepEqual([first.count, first.following], [20, true]);
+});
+
+for (const [op, field] of [['followersQuery', 'followers_timeline'], ['followingQuery', 'following_timeline'],
+  ['verifiedFollowersQuery', 'blue_verified_followers_timeline'], ['SearchByRawQuery', 'search_timeline']]) {
+  test(op + ' extracts account data from its timeline', async t => {
+    const { w, messages } = setup(t);
+    const result = { [field]: { timeline: [{ __typename: 'TimelineUser', user_results: { result: alice } }] } };
+    const data = op === 'SearchByRawQuery' ? { search_by_raw_query: result } : { user_result_by_screen_name: { result } };
+    await w.fetch(web(op), { json: { data } });
+    await wait();
+    assert.equal(messages[0].users[0].count, 20);
+  });
+}

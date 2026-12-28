@@ -46,6 +46,18 @@
     return result;
   }
 
+  // Apply the same exclusions to embedded and network results, including
+  // private subtrees returned alongside otherwise public fields.
+  const privateField = key => /payment|login_?verification|phone|direct_?messages?|dm_?report|^dm_|^chat_/i.test(key);
+  function publicChildren(node) {
+    if (Array.isArray(node)) return node;
+    const children = [];
+    for (const key in node) {
+      if (Object.hasOwn(node, key) && typeof node[key] === 'object' && node[key] && !privateField(key)) children.push(node[key]);
+    }
+    return children;
+  }
+
   // 只提取展示所需的账号字段，不保存原始响应、Cookie 或授权头。
   function extractUsers(root) {
     const output = new Map();
@@ -108,7 +120,10 @@
         }
         if (Object.keys(record).length > 1) output.set(key, { ...output.get(key), ...record });
       }
-      for (const value of Object.values(node)) {
+      for (const value of publicChildren(node)) {
+        // These user fields were resolved above with per-field precedence.
+        // Do not let a stale legacy subobject overwrite the modern result.
+        if (handle && value === node.legacy && value?.screen_name) continue;
         if (value && typeof value === 'object') stack.push(value);
       }
     }
@@ -209,7 +224,7 @@
       const promoted = inherited || Object.hasOwn(node, 'promotedMetadata')
         || Object.hasOwn(node, 'promoted_metadata') || /^promoted-/.test(node.entryId || node.entry_id || '');
       const id = node.rest_id ?? node.legacy?.id_str;
-      if ((node.__typename === 'Tweet' || node.legacy?.created_at || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
+      if ((node.__typename === 'Tweet' || (node.legacy?.created_at && !node.legacy.screen_name) || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
         const raw = node.views?.count;
         const views = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
         const createdAt = postTime(node);
@@ -245,7 +260,7 @@
         // If any occurrence belongs to an ad, fail closed for that response.
         if (records.get(id)?.valid !== false || (promoted && !records.get(id)?.promoted)) records.set(id, record);
       }
-      for (const value of Object.values(node)) {
+      for (const value of publicChildren(node)) {
         if (value && typeof value === 'object') stack.push({ node: value, promoted });
       }
     }
@@ -286,15 +301,16 @@
     try { return JSON.parse(raw); } catch { return null; }
   }
 
-  function parseListObject(node) {
+  function parseListObject(node, knownList = false) {
     if (!node || typeof node !== 'object') return null;
-    const id = typeof node.id_str === 'string' ? node.id_str : '';
+    const id = numericId(node.rest_id ?? node.id_str);
     const name = typeof node.name === 'string' ? node.name.trim() : '';
     if (!/^\d{1,25}$/.test(id) || !name) return null;
-    if (node.mode === undefined && node.member_count === undefined && node.pinning === undefined && node.is_member === undefined) {
+    if (!knownList && node.mode === undefined && node.member_count === undefined && node.pinning === undefined && node.is_member === undefined) {
       return null;
     }
-    const rawMode = typeof node.mode === 'string' ? node.mode.toLowerCase() : '';
+    const modeField = node.accessibility ?? node.mode;
+    const rawMode = typeof modeField === 'string' ? modeField.toLowerCase() : '';
     const mode = rawMode === 'private' ? 'Private' : rawMode === 'public' ? 'Public' : '';
     const owner = resultUser(node.user_results?.result);
     const rawOwner = owner?.core?.screen_name ?? owner?.legacy?.screen_name
@@ -331,7 +347,7 @@
         const existing = output.get(parsed.id) || {};
         output.set(parsed.id, { ...existing, ...parsed });
       }
-      for (const value of Object.values(node)) {
+      for (const value of publicChildren(node)) {
         if (value && typeof value === 'object') stack.push(value);
       }
     }
@@ -346,7 +362,7 @@
     while (stack.length && visited++ < 50000) {
       const node = stack.pop();
       if (!node || typeof node !== 'object') continue;
-      if (node.cursorType === 'Bottom' && typeof node.value === 'string' && !/^0\|/.test(node.value)) {
+      if ((node.cursorType ?? node.cursor_type) === 'Bottom' && typeof node.value === 'string' && !/^0\|/.test(node.value)) {
         hasBottomCursor = true;
       }
       if (node.itemType === 'TimelineUser' || node.__typename === 'TimelineUser') {
@@ -357,7 +373,7 @@
         }
         continue;
       }
-      for (const value of Object.values(node)) {
+      for (const value of publicChildren(node)) {
         if (value && typeof value === 'object') stack.push(value);
       }
     }
@@ -376,7 +392,7 @@
       if (node.itemType === 'TimelineTweet' || node.__typename === 'TimelineTweet') {
         if (!promoted) {
           const rawResult = node.tweet_results?.result;
-          const tweet = rawResult?.__typename === 'TweetWithVisibilityResults' ? rawResult.tweet : rawResult;
+          const tweet = rawResult?.tweet ?? rawResult;
           const authorNode = resultUser(tweet?.core?.user_results?.result);
           const rawHandle = authorNode?.core?.screen_name ?? authorNode?.legacy?.screen_name ?? authorNode?.screen_name;
           if (typeof rawHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(rawHandle)) {
@@ -385,7 +401,7 @@
         }
         continue;
       }
-      for (const value of Object.values(node)) {
+      for (const value of publicChildren(node)) {
         if (value && typeof value === 'object') stack.push({ node: value, promoted });
       }
     }
@@ -403,103 +419,121 @@
     while (listMembersCache.size > 30) listMembersCache.delete(listMembersCache.keys().next().value);
   }
 
-  function consumeLists(json, url, requestBody, now) {
-    if (typeof url !== 'string' || !json || typeof json !== 'object') return;
-    let parsedUrl;
-    try { parsedUrl = new URL(url, location.href); } catch { return; }
-    const path = parsedUrl.origin === 'https://api.x.com' ? '/i/api' + parsedUrl.pathname : parsedUrl.pathname;
-    const queryVars = parseJsonSafe(parsedUrl.searchParams.get('variables'));
+  const numericId = value => typeof value === 'string' && /^\d{1,25}$/.test(value) ? value : '';
+  const memberOps = new Map([
+    ['ListAddMember', 'add'], ['ListRemoveMember', 'remove'],
+    ['ListMemberAdd', 'add'], ['setListMembershipRemoveMutation', 'remove']
+  ]);
 
-    if (/\/i\/api\/graphql\/[^/]+\/PinnedTimelines$/.test(path)) {
-      const items = json?.data?.pinned_timelines?.pinned_timelines;
-      if (!Array.isArray(items)) return;
+  function memberOperation(url) {
+    if (!url || !isUserResponse(url)) return;
+    const name = new URL(url, location.href).pathname.match(/^\/(?:i\/api\/)?graphql\/[^/]+\/(\w+)$/)?.[1];
+    return memberOps.has(name) ? name : undefined;
+  }
+
+  function memberIds(body) {
+    if (typeof body !== 'string' || body.length > 20000) return;
+    const variables = parseJsonSafe(body)?.variables;
+    const listId = numericId(variables?.listId);
+    const userId = numericId(variables?.userId);
+    if (listId && userId) return { listId, userId };
+  }
+
+  function consumeLists(json, url, ids, now) {
+    // Inline packets have no request URL or variables. Never take IDs from
+    // the current page's query string or from Relay's opaque node ID.
+    const parsed = url ? new URL(url, location.href) : null;
+    const path = parsed?.pathname || '';
+    const operation = path.match(/^\/(?:i\/api\/)?graphql\/[^/]+\/(\w+)$/)?.[1];
+    const vars = parseJsonSafe(parsed?.searchParams.get('variables'));
+    const data = json.data;
+    const items = data?.pinned_timelines?.pinned_timelines;
+    if (Array.isArray(items)) {
       const lists = [];
       for (const item of items) {
         if (item?.__typename !== 'ListPinnedTimeline') continue;
-        const parsed = parseListObject(item.list);
-        if (!parsed) continue;
-        parsed.pinned = true;
-        lists.push(parsed);
-        mergeOwnedList(parsed, now);
+        const list = parseListObject(item.list, true);
+        if (!list) continue;
+        list.pinned = true;
+        lists.push(list);
+        mergeOwnedList(list, now);
       }
       pinnedListsCache = { lists, at: now };
       publishLists({ kind: 'pinned', lists, observedAt: now });
-      return;
     }
 
-    if (/\/i\/api\/graphql\/[^/]+\/(?:ListsManagementPageTimeline|ListOwnerships)$/.test(path)) {
-      const isOwnerships = path.endsWith('/ListOwnerships');
-      const lists = extractListsFromTree(json);
-      for (const item of lists) mergeOwnedList(item, now);
-      const rawTarget = queryVars?.isListMemberTargetUserId;
-      const targetUserId = typeof rawTarget === 'string' && /^\d{1,25}$/.test(rawTarget) ? rawTarget : '';
+    const owner = data?.user_result_by_rest_id?.result;
+    const slice = owner?.ownerships_slice ?? owner?.user?.ownerships_slice;
+    const rows = slice?.slice?.items ?? slice?.items;
+    if (Array.isArray(rows) || operation === 'ListsManagementPageTimeline' || operation === 'ListOwnerships') {
+      const isOwnerships = Array.isArray(rows) || operation === 'ListOwnerships';
+      const lists = Array.isArray(rows) ? rows.map(row => parseListObject(row?.list, true)).filter(Boolean)
+        : extractListsFromTree(json);
+      for (const list of lists) mergeOwnedList(list, now);
+      const targetUserId = numericId(vars?.userId ?? vars?.isListMemberTargetUserId);
       publishLists({ kind: isOwnerships ? 'ownerships' : 'management', lists, targetUserId, observedAt: now });
-      return;
     }
 
-    if (/^\/i\/api\/1\.1\/lists\/memberships\.json$/.test(path)) {
-      const rawTarget = parsedUrl.searchParams.get('user_id');
-      const targetUserId = typeof rawTarget === 'string' && /^\d{1,25}$/.test(rawTarget) ? rawTarget : '';
-      const rawLists = Array.isArray(json.lists) ? json.lists : [];
+    if (/^\/(?:i\/api\/)?1\.1\/lists\/memberships\.json$/.test(path)) {
+      const targetUserId = numericId(parsed.searchParams.get('user_id'));
       const lists = [];
-      for (const item of rawLists) {
-        const parsed = parseListObject(item);
-        if (!parsed) continue;
-        parsed.isMember = true;
-        lists.push(parsed);
+      for (const item of Array.isArray(json.lists) ? json.lists : []) {
+        const list = parseListObject(item);
+        if (list) lists.push({ ...list, isMember: true });
       }
       publishLists({ kind: 'memberships', lists, targetUserId, observedAt: now });
-      return;
     }
 
-    if (/\/i\/api\/graphql\/[^/]+\/ListMembers$/.test(path)) {
-      const rawListId = queryVars?.listId ?? queryVars?.rest_id;
-      const listId = typeof rawListId === 'string' && /^\d{1,25}$/.test(rawListId) ? rawListId : '';
-      if (!listId) return;
-      const { handles, hasBottomCursor } = extractListMemberHandles(json);
-      const complete = !queryVars?.cursor && !hasBottomCursor;
-      rememberListMembers(listId, handles, complete, now);
-      publishLists({ kind: 'members', listId, handles, complete, observedAt: now });
-      return;
+    const root = data?.list_by_rest_id_v2;
+    const listId = numericId(vars?.listId ?? vars?.rest_id ?? root?.rest_id);
+    if (listId && (!root?.rest_id || root.rest_id === listId)) {
+      const members = root?.members_timeline ?? (operation === 'ListMembers' && !root ? json : null);
+      if (members) {
+        const { handles, hasBottomCursor } = extractListMemberHandles(members);
+        // A partial or unfamiliar shape must not clear existing members.
+        const complete = !json.errors?.length && !vars?.cursor && !hasBottomCursor
+          && (!root || (!!vars && handles.length > 0));
+        if (handles.length || complete) {
+          rememberListMembers(listId, handles, complete, now);
+          publishLists({ kind: 'members', listId, handles, complete, observedAt: now });
+        }
+      }
+      const posts = root?.tweets_timeline ?? (operation === 'ListLatestTweetsTimeline' && !root ? json : null);
+      if (posts) {
+        const handles = extractListTimelineAuthors(posts);
+        if (handles.length) rememberListMembers(listId, handles, false, now);
+        publishLists({ kind: 'timeline', listId, handles, observedAt: now });
+      }
     }
 
-    if (/\/i\/api\/graphql\/[^/]+\/ListLatestTweetsTimeline$/.test(path)) {
-      const rawListId = queryVars?.listId;
-      const listId = typeof rawListId === 'string' && /^\d{1,25}$/.test(rawListId) ? rawListId : '';
-      if (!listId) return;
-      const handles = extractListTimelineAuthors(json);
-      if (handles.length) rememberListMembers(listId, handles, false, now);
-      publishLists({ kind: 'timeline', listId, handles, observedAt: now });
-      return;
+    const action = memberOps.get(operation);
+    if (!action || !ids) return;
+    const noErrors = json.errors == null || (Array.isArray(json.errors) && json.errors.length === 0);
+    let ok = false;
+    let list;
+    if (data && Object.hasOwn(data, 'list_member_add_v4')) {
+      ok = action === 'add' && noErrors && data.list_member_add_v4?.__typename === 'AddListMemberSuccessResult';
+    } else if (data && Object.hasOwn(data, 'list_member_remove_v3')) {
+      const removed = data.list_member_remove_v3;
+      ok = action === 'remove' && noErrors && !!removed && typeof removed === 'object' && !Array.isArray(removed);
+    } else if (operation === 'ListAddMember' || operation === 'ListRemoveMember') {
+      // Legacy data.list can succeed independently of optional banner decoding.
+      list = parseListObject(data?.list);
+      const bannerOnly = Array.isArray(json.errors) && json.errors.every(err =>
+        err?.path?.[0] === 'list' && err.path[1] === 'default_banner_media_results');
+      ok = list?.id === ids.listId && (noErrors || bannerOnly);
+      if (ok) mergeOwnedList(list, now);
     }
-
-    const mutationMatch = path.match(/\/i\/api\/graphql\/[^/]+\/(ListAddMember|ListRemoveMember)$/);
-    if (mutationMatch) {
-      const action = mutationMatch[1] === 'ListAddMember' ? 'add' : 'remove';
-      const bodyJson = parseJsonSafe(requestBody);
-      const reqVars = bodyJson?.variables && typeof bodyJson.variables === 'object' ? bodyJson.variables : {};
-      const parsedList = parseListObject(json?.data?.list);
-      const rawListId = parsedList?.id ?? (typeof reqVars.listId === 'string' ? reqVars.listId : '');
-      const listId = /^\d{1,25}$/.test(rawListId) ? rawListId : '';
-      const userId = typeof reqVars.userId === 'string' && /^\d{1,25}$/.test(reqVars.userId) ? reqVars.userId : '';
-      // X 在列表写入成功返回 data.list 时仍可能附带子字段（如 default_banner_media_results）非致命解码错误。
-      const fatalError = Array.isArray(json?.errors)
-        && json.errors.some(err => !Array.isArray(err?.path) || err.path.length <= 1);
-      const ok = !fatalError && Boolean(parsedList || (!json?.errors?.length && json?.data));
-      if (parsedList) mergeOwnedList(parsedList, now);
-      publishLists({ kind: 'member-mutation', action, listId, userId, list: parsedList || undefined, ok, observedAt: now });
-    }
+    publishLists({ kind: 'member-mutation', action, ...ids, list: list || undefined, ok, observedAt: now });
   }
 
-  function shouldCaptureRequestBody(url) {
-    return typeof url === 'string' && isUserResponse(url)
-      && /\/graphql\/[^/]+\/(?:ListAddMember|ListRemoveMember)$/.test(new URL(url, location.href).pathname);
-  }
-
-  function consume(json, url, startedAt, requestBody = null) {
-    const records = extractUsers(json);
-    consumeTweets(json);
-    const path = new URL(url, location.href).pathname;
+  function consume(json, url, startedAt, ids = null) {
+    if (!json || typeof json !== 'object') return;
+    const path = url ? new URL(url, location.href).pathname : '';
+    if (privateField(path.split('/').pop())) return;
+    const payload = Object.hasOwn(json, 'data') ? json.data : json;
+    const records = extractUsers(payload);
+    consumeTweets(payload);
     const friendshipAction = path.match(/\/friendships\/(create|destroy|cancel)\.json$/)?.[1];
     const blockAction = path.match(/\/blocks\/(create|destroy)\.json$/)?.[1];
     const action = friendshipAction || blockAction;
@@ -552,69 +586,19 @@
     }
     while (users.size > MAX_USERS) users.delete(users.keys().next().value);
     publish(updates);
-    consumeLists(json, url, requestBody, now);
+    consumeLists(json, url, ids, now);
   }
 
-  // The new client calls a separate origin. Include only operations used by
-  // existing timeline, profile, search, detail and list features.
-  const WEB_QUERIES = new Set([
-    'HomeTimeline', 'HomeLatestTimeline', 'TweetDetail', 'TweetResultByRestId',
-    'UserByScreenName', 'UserOriginalsTimeline', 'UserTweets', 'UserTweetsAndReplies', 'UserMedia',
-    'SearchTimeline', 'Followers', 'Following', 'BlueVerifiedFollowers', 'FollowersYouKnow',
-    'PinnedTimelines', 'ListsManagementPageTimeline', 'ListOwnerships', 'ListMembers',
-    'ListLatestTweetsTimeline', 'ListAddMember', 'ListRemoveMember'
-  ]);
   function isUserResponse(url) {
     try {
       const parsed = new URL(url, location.href);
       const action = /^\/1\.1\/(?:friendships\/(?:create|destroy|cancel)|blocks\/(?:create|destroy)|lists\/memberships)\.json$/;
       if (parsed.origin === 'https://api.x.com' && !parsed.username && !parsed.password) {
-        const name = parsed.pathname.match(/^\/graphql\/[\w-]+\/(\w+)$/)?.[1];
-        return WEB_QUERIES.has(name) || action.test(parsed.pathname);
+        return /^\/graphql\/[\w-]+\/[\w-]+$/.test(parsed.pathname) || action.test(parsed.pathname);
       }
       return parsed.origin === location.origin && parsed.pathname.startsWith('/i/api/')
         && (parsed.pathname.startsWith('/i/api/graphql/') || action.test(parsed.pathname.slice('/i/api'.length)));
     } catch { return false; }
-  }
-
-  // Read only the Relay data carried in the initial document. Do not run the
-  // surrounding JavaScript or install a hook on the page's stream objects.
-  function initialRoute() {
-    const path = location.pathname;
-    if (/^\/(?:home\/?)?$/.test(path)) return 'home';
-    if (/^\/\w{1,15}\/status\/\d{1,25}\/?$/.test(path)) return 'detail';
-    const profile = path.match(/^\/(\w{1,15})(?:\/(?:with_replies|media|highlights|articles|likes))?\/?$/i);
-    const reserved = ['i', 'home', 'explore', 'notifications', 'messages', 'settings', 'search',
-      'compose', 'lists', 'bookmarks', 'communities', 'tos', 'privacy', 'login', 'logout',
-      'signup', 'intent', 'hashtag', 'jobs', 'premium', 'chat', 'calls', 'history', 'grok'];
-    if (!profile || reserved.includes(profile[1].toLowerCase())) return;
-    return 'profile';
-  }
-
-  function initialResults(route, data) {
-    if (!data || typeof data !== 'object') return;
-    if (route === 'home') return data.home?.home_timeline_urt;
-    if (route === 'detail') {
-      // ArticleByTweetId can use the same outer field but has no post payload.
-      const result = data.tweet_result_by_rest_id?.result;
-      const tweet = result?.tweet ?? result;
-      const focal = (tweet?.details || tweet?.legacy) ? tweet : data.tweetResult ?? data.tweet_result;
-      const replies = data.threaded_conversation_with_injections_v2;
-      return focal && replies ? [focal, replies] : focal || replies;
-    }
-    // UserByScreenName and UserOriginalsTimeline share the same response
-    // root. Don't traverse other profile features (e.g. sports).
-    const user = data.user_result_by_screen_name?.result;
-    if (!user) return;
-    const timeline = user.profile_user_originals_timeline;
-    if (!user.core?.screen_name) return timeline;
-    const profile = {};
-    for (const key of ['core', 'relationship_counts', 'relationship_perspectives', 'legacy',
-      'profile_bio', 'location', 'affiliates_highlighted_label', 'professional',
-      'pinned_items', 'parody_commentary_fan_label', 'follow_request_sent']) {
-      if (Object.hasOwn(user, key)) profile[key] = user[key];
-    }
-    return timeline ? [profile, timeline] : profile;
   }
 
   // Skip escaped pairs as a unit. A literal backslash followed by x41 must
@@ -662,9 +646,10 @@
     }
   }
 
+  // Read initial GraphQL payloads without evaluating page code or installing
+  // hooks on the page's stream objects.
   function observeInitialPosts() {
-    const route = initialRoute();
-    if (!route || document.readyState !== 'loading') return;
+    if (document.readyState !== 'loading') return;
     const path = location.pathname;
     const seen = new Set();
     function inspect(node) {
@@ -673,10 +658,10 @@
       if (!source || source.length > 2000000 || !source.includes('.next(')) return;
       readPackets(source, json => {
         if (seen.has(json)) return;
-        const result = initialResults(route, parseJsonSafe(json)?.data);
-        if (!result || typeof result !== 'object') return;
+        const packet = parseJsonSafe(json);
+        if (!packet?.data || typeof packet.data !== 'object') return;
         seen.add(json);
-        consume(result, location.href, Date.now());
+        consume(packet, null, Date.now());
       });
     }
     function drain(changes) {
@@ -703,30 +688,55 @@
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
     const startedAt = Date.now();
-    const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url;
-    const rawBody = args[1]?.body;
-    const requestBody = shouldCaptureRequestBody(reqUrl) && typeof rawBody === 'string' && rawBody.length <= 20000 ? rawBody : null;
+    const input = args[0];
+    const operation = memberOperation(typeof input === 'string' ? input : input?.url ?? input?.href);
+    let ids;
+    if (operation) {
+      try {
+        const body = args[1]?.body;
+        if (body != null) ids = memberIds(body);
+        else if (typeof Request !== 'undefined' && input instanceof Request) {
+          ids = input.clone().text().then(memberIds).catch(() => null);
+        }
+      } catch { /* Leave X's request untouched. */ }
+    }
     const pending = Reflect.apply(originalFetch, this, args);
     pending.then(response => {
       if (response.ok && isUserResponse(response.url)) {
-        response.clone().json().then(json => consume(json, response.url, startedAt, requestBody)).catch(() => {});
+        response.clone().json().then(async json => {
+          const matched = operation && operation === memberOperation(response.url);
+          consume(json, response.url, startedAt, matched ? await ids : null);
+        }).catch(() => {});
       }
     }).catch(() => {});
     return pending;
   };
 
   // X 当前使用 XHR，兼容将来改用 fetch 的情况。
+  // Decide at open(), before touching the body. Keep just the operation
+  // identifier, never the URL, body or headers of unrelated XHRs.
+  const xhrOps = new WeakMap();
+  const originalOpen = XMLHttpRequest.prototype.open;
+  if (originalOpen) {
+    XMLHttpRequest.prototype.open = function (...args) {
+      const result = Reflect.apply(originalOpen, this, args);
+      const operation = memberOperation(args[1]);
+      if (operation) xhrOps.set(this, operation);
+      else xhrOps.delete(this);
+      return result;
+    };
+  }
   const originalSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...args) {
     const startedAt = Date.now();
-    const rawBody = args[0];
-    const bodySnapshot = typeof rawBody === 'string' && rawBody.length <= 20000 ? rawBody : null;
+    const operation = xhrOps.get(this);
+    const ids = operation ? memberIds(args[0]) : null;
     this.addEventListener('loadend', () => {
       try {
         if (this.status < 200 || this.status >= 300 || !isUserResponse(this.responseURL)) return;
-        const requestBody = shouldCaptureRequestBody(this.responseURL) ? bodySnapshot : null;
-        if (this.responseType === 'json') consume(this.response, this.responseURL, startedAt, requestBody);
-        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL, startedAt, requestBody);
+        const matched = operation && operation === memberOperation(this.responseURL);
+        if (this.responseType === 'json') consume(this.response, this.responseURL, startedAt, matched ? ids : null);
+        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL, startedAt, matched ? ids : null);
       } catch { /* 非 JSON 或接口异常时，不改动页面行为。 */ }
     }, { once: true });
     return Reflect.apply(originalSend, this, args);

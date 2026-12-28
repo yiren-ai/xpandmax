@@ -30,7 +30,7 @@ function mount(t, path) {
 for (const [route, data] of [['/home', timeline], ['/test/status/123', detail]]) {
   test('temporary inline packet on ' + route + ' delivers scoped post JSON without executing the source', async t => {
     const { w, messages, inject } = mount(t, route);
-    inject({ ...data, unrelated: { ...post, rest_id: '345' } });
+    inject({ ...data, dm_report_message_list: { ...post, rest_id: '345' } });
     await settle();
     assert.equal(w.ran, undefined);
     assert.equal(w.document.scripts.length, 0);
@@ -46,18 +46,14 @@ for (const [route, data] of [['/home', timeline], ['/test/status/123', detail]])
     assert.equal(messages.length, before);
   });
 }
-test('ignore unrelated locations, external scripts, invalid packets and mismatched roots', async t => {
-  const off = mount(t, '/messages');
-  off.inject(detail);
+test('ignore external scripts and invalid or oversized packets', async t => {
   const { messages, inject } = mount(t, '/test/status/123');
-  inject(timeline);
   inject(detail, { kind: 2 });
   inject(detail, { src: 'https://example.org/test.js' });
   inject(detail, { invalid: '"invalid"' });
   inject(detail, { invalid: 'window.someFunction()' });
   inject({ data: 'x'.repeat(2000001), ...detail });
   await settle();
-  assert.equal(off.messages.length, 0);
   assert.equal(messages.length, 0);
 });
 
@@ -143,18 +139,25 @@ for (const tab of ['', '/with_replies', '/media', '/articles', '/highlights', '/
   });
 }
 
-test('reserved routes and unrelated profile, article and list data stay out of the bridge', async t => {
-  const profile = { user_result_by_screen_name: { result: post.core.user_results.result } };
-  const checks = ['/messages', '/i/chat', '/explore', '/search', '/settings', '/test/unknown', '/test/status/123/photo/1']
+test('all X routes accept initial GraphQL data, including pinned lists and search results', async t => {
+  const pages = ['/home', '/search', '/test/followers', '/i/lists/321', '/i/lists/321/members']
     .map(path => mount(t, path));
-  for (const { w } of checks) append(w, packet(profile) + packet(detail) + packet(timeline));
-  const page = mount(t, '/test');
-  append(page.w, packet({ user_result_by_screen_name: { result: { sports: [post] } } }));
-  const status = mount(t, '/test/status/123');
-  append(status.w, packet({ tweet_result_by_rest_id: { result: { article: {}, core: post.core } } }));
-  append(status.w, packet({ pinned_timelines: [post] }));
+  for (const { w } of pages) {
+    append(w, packet({ search_results: [post], pinned_timelines: { pinned_timelines: [
+      { __typename: 'ListPinnedTimeline', list: { rest_id: '321', name: 'VIP' } }] } }, true));
+  }
   await settle();
-  for (const { messages } of [...checks, page, status]) assert.equal(messages.length, 0);
+  for (const { messages } of pages) {
+    assert.equal(records(messages).length, 1);
+    assert.equal(messages.find(m => m.kind === 'pinned')?.lists[0]?.id, '321');
+  }
+});
+
+test('sensitive embedded responses do not emit even if a nested author is present', async t => {
+  const { w, messages } = mount(t, '/messages');
+  for (const root of ['payments', 'login_verification', 'phone', 'dm_report_message_list']) append(w, packet({ [root]: post }));
+  await settle();
+  assert.equal(messages.length, 0);
 });
 
 test('ignore malformed literals and scripts after route changes, leave stream globals intact', async t => {

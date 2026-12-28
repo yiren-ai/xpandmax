@@ -884,7 +884,7 @@ async function webList(t, { profile = false, label = 'Add/remove from Lists', ro
   await api.toggle({ button, article: profile ? null : doc.querySelector('article'), handle: 'alice', context });
   assert.equal(counts.unsafe, 0);
   assert.equal(doc.documentElement.hasAttribute('data-xfc-list-menu'), false);
-  return { doc, counts, member: api.isMember('alice'), state: api.state('alice')?.status };
+  return { doc, counts, member: api.isMember('alice'), state: api.state('alice')?.status, sendLists, api };
 }
 
 for (const profile of [false, true]) test('linkless list entry, delayed menu and explicit matching result on ' + (profile ? 'profile' : 'post'), async t => {
@@ -913,4 +913,33 @@ test('failed save enablement leaves no unsaved tick', async t => {
   assert.equal(r.counts.save, 0);
   assert.equal(r.doc.querySelector('[role="checkbox"]').ariaChecked, 'false');
   assert.equal(r.member, false);
+});
+
+test('manual picker sync requires the bound list, matching user and a successful receipt', async t => {
+  const { api, counts, sendLists, doc } = await webList(t, { mode: 'immediate' });
+  const event = { kind: 'member-mutation', action: 'add', listId: '222', userId: '555', ok: true };
+  sendLists(event);
+  assert.equal(api.isMember('alice'), false, 'no picker user yet');
+  sendLists({ kind: 'ownerships', targetUserId: '555', lists: [{ id: '222', name: 'VIP', mode: 'Private', isMember: false }] });
+  for (const patch of [{ ok: false }, { listId: '999' }, { userId: '999' }, { userId: '' }, { action: 'unknown' }]) {
+    sendLists({ ...event, ...patch });
+    assert.equal(api.isMember('alice'), false);
+  }
+  sendLists(event);
+  assert.equal(api.isMember('alice'), true);
+  sendLists({ ...event, action: 'remove', ok: false });
+  assert.equal(api.isMember('alice'), true);
+  sendLists({ ...event, action: 'remove' });
+  assert.equal(api.isMember('alice'), false);
+  assert.match(doc.querySelector('[data-xfc-special-toast]').textContent, /移出/);
+  assert.equal(counts.unsafe, 0);
+});
+
+test('manual full-page list actions sync only the target from the X list route', async t => {
+  const { api, sendLists } = await webList(t, { mode: 'page' });
+  const ack = { kind: 'member-mutation', action: 'add', listId: '222', ok: true };
+  sendLists({ ...ack, userId: '777' });
+  assert.equal(api.isMember('alice'), false);
+  sendLists({ ...ack, userId: '555' });
+  assert.equal(api.isMember('alice'), true);
 });

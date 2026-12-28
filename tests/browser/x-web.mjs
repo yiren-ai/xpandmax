@@ -209,8 +209,19 @@ async function checkWebProfile(context, check) {
     </section>
     <article><button aria-label="More" aria-haspopup="menu" data-slot="xds-menu-trigger">…</button></article></main>`;
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body }));
+  const listId = '2129085444763869289';
+  await page.route('https://api.x.com/graphql/fixture/**', route => {
+    const op = new URL(route.request().url()).pathname.split('/').at(-1);
+    const data = op === 'listAddMemberSlotQuery'
+      ? { user_result_by_rest_id: { result: { ownerships_slice: { items: [
+        { list: { rest_id: listId, name: '特别关注', accessibility: 'Private', is_member: false } }] } } } }
+      : op === 'ListMemberAdd'
+        ? { list_member_add_v4: { __typename: 'AddListMemberSuccessResult' } }
+        : { list_member_remove_v3: { __typename: 'List' } };
+    return route.fulfill({ headers: { 'Access-Control-Allow-Origin': 'https://x.com' }, json: { data } });
+  });
   await page.goto(url);
-  await page.evaluate(() => {
+  await page.evaluate(listId => {
     window.writes = 0;
     const trigger = document.querySelector('#trigger');
     trigger.onclick = () => {
@@ -232,13 +243,25 @@ async function checkWebProfile(context, check) {
           const picker = document.createElement('div');
           picker.role = 'dialog';
           picker.innerHTML = '<span>特别关注</span><button aria-pressed="false">Add</button>';
-          picker.querySelector('button').onclick = () => window.writes++;
+          const button = picker.querySelector('button');
+          const base = 'https://api.x.com/graphql/fixture/';
+          const userId = '104';
+          button.disabled = true;
+          fetch(base + 'listAddMemberSlotQuery?variables=' + encodeURIComponent(JSON.stringify({ userId })))
+            .then(r => r.json()).then(() => { button.disabled = false; });
+          button.onclick = async () => {
+            window.writes++;
+            const add = button.ariaPressed !== 'true';
+            await fetch(base + (add ? 'ListMemberAdd' : 'setListMembershipRemoveMutation'),
+              { method: 'POST', body: JSON.stringify({ variables: { listId, userId } }) });
+            button.ariaPressed = String(add);
+          };
           document.body.append(picker);
         };
         menu.append(item);
       }, 50);
     };
-  });
+  }, listId);
   const star = page.locator('[data-xfc-special-follow][data-xfc-context="profile"]');
   await star.click({ timeout: 4000 });
   await page.locator('[data-xfc-special-toast]').waitFor({ timeout: 4000 });
@@ -248,6 +271,15 @@ async function checkWebProfile(context, check) {
   assert.equal(await page.locator('[data-xfc-list-menu]').count(), 0);
   assert.equal(await star.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.evaluate(() => window.writes), 0);
+  const native = page.locator('[role="dialog"] button');
+  for (const expected of ['true', 'false']) {
+    await native.click();
+    await page.waitForFunction(value => document.querySelector('[data-xfc-context="profile"]').ariaPressed === value,
+      expected, { timeout: 2200 });
+    assert.doesNotMatch(await page.locator('[data-xfc-special-toast]').innerText(), /手动/);
+  }
+  assert.equal(await page.evaluate(() => window.writes), 2);
+  check('x-web-manual-list-results', 'Only the user operates Add/Remove. Matching receipts sync the profile star and toast');
   await page.close();
   check('x-web-native-list-handoff', 'Profile star opens a lazy linkless menu and leaves immediate Add/Remove to the user');
 }

@@ -26,6 +26,7 @@
   let lastOwnershipsEvent = null;
   let lastMembershipsEvent = null;
   let lastMutationEvent = null;
+  let manualTarget = null;
   let pinnedListsLive = null;
   let lastRouteWasHome = false;
   let pendingHomeSwitch = false;
@@ -327,6 +328,45 @@
     }
   }
 
+  // Correlate a user-operated picker with its author only for this page.
+  // The ownerships root belongs to the viewer. Its userId variable, not
+  // viewerId, is the person whose membership X is editing.
+  function rememberPickerUser(event) {
+    const target = manualTarget;
+    if (!target || event.seq <= target.openSeq || !/^\d{1,25}$/.test(event.targetUserId)) return;
+    if (target.userId && target.userId !== event.targetUserId) {
+      manualTarget = null;
+      return;
+    }
+    if (target.dialog && !target.dialog.deref()?.isConnected) return;
+    if (!target.dialog && !target.userId && location.pathname !== '/i/lists/add_member') return;
+    target.userId = event.targetUserId;
+  }
+
+  function syncManualResult(event) {
+    const target = manualTarget;
+    if (!target) return;
+    const bound = getBoundList();
+    if (bound?.id !== target.listId || target.viewer !== viewerKey() || !isFeatureEnabled()) {
+      manualTarget = null;
+      return;
+    }
+    if (!target.userId || event.userId !== target.userId || event.listId !== target.listId
+      || !['add', 'remove'].includes(event.action)) return;
+    if (!event.ok) {
+      const message = tr('X 未保存列表修改，请稍后重试');
+      updateActionState(target.handle, 'error', message);
+      showToast(message, 'warn');
+      return;
+    }
+    const added = event.action === 'add';
+    setMemberCached(target.handle, added);
+    const message = added ? tr('已将 @{h} 加入特别关注', { h: target.handle })
+      : tr('已将 @{h} 移出特别关注', { h: target.handle });
+    updateActionState(target.handle, 'done', message);
+    showToast(message, 'success');
+  }
+
   function handleListsMessage(data) {
     if (!data || typeof data.kind !== 'string') return;
     const now = Date.now();
@@ -360,6 +400,7 @@
         const membership = new Map(rawLists.filter(item => typeof item?.isMember === 'boolean')
           .map(item => [item.id, item.isMember]));
         lastOwnershipsEvent = { seq: networkSeq, targetUserId: data.targetUserId || '', ownedIds, membership };
+        rememberPickerUser(lastOwnershipsEvent);
       }
       notifyNetwork();
       return;
@@ -377,7 +418,7 @@
       return;
     }
     if (data.kind === 'member-mutation') {
-      if (data.list) mergeKnownLists([data.list], false);
+      if (data.ok === true && data.list) mergeKnownLists([data.list], false);
       lastMutationEvent = {
         seq: networkSeq,
         action: data.action,
@@ -386,6 +427,7 @@
         ok: data.ok === true,
         at: now
       };
+      syncManualResult(lastMutationEvent);
       notifyNetwork();
     }
   }
@@ -712,17 +754,25 @@
       return;
     }
 
+    manualTarget = null;
     const desired = !isMember(handle);
     active = true;
     const aborter = new AbortController();
     let ownedMenu = null;
     let ownedDialog = null;
     let pickerOpened = false;
+    let beforeOpenSeq = 0;
     let changedCell = null;
     let saveSubmitted = false;
     const manual = () => {
       document.documentElement.removeAttribute('data-xfc-list-menu');
-      const message = tr('请在 X 中手动核对并更新列表「{name}」', { name: bound.name });
+      if (!saveSubmitted && isFeatureEnabled() && bound.id === getBoundList()?.id) {
+        const routeId = location.pathname === '/i/lists/add_member' && new URL(location.href).searchParams.get('user_id');
+        manualTarget = { handle, listId: bound.id, viewer: viewerKey(), openSeq: beforeOpenSeq,
+          userId: /^\d{1,25}$/.test(routeId) ? routeId : '', dialog: ownedDialog && new WeakRef(ownedDialog) };
+        if (lastOwnershipsEvent) rememberPickerUser(lastOwnershipsEvent);
+      }
+      const message = tr('请在 X 中手动添加或移除「{name}」的成员，无需再点星标', { name: bound.name });
       updateActionState(handle, 'manual', message);
       showToast(message, 'info');
     };
@@ -747,7 +797,7 @@
         : primaryCaret(article) !== trigger || !headerMatchesHandle(header, handle))) {
         throw new Error(tr('页面中的作者已变化，请重新点击'));
       }
-      const beforeOpenSeq = networkSeq;
+      beforeOpenSeq = networkSeq;
       pickerOpened = true;
       addItem.click();
       const picker = await waitFor(() => {

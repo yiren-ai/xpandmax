@@ -303,3 +303,23 @@ test('a late, older response cannot replace a newer tweet, share text or author 
   assert.deepEqual([messages.find(m=>m.tweets).tweets[0].views, messages.find(m=>m.users).users[0].count,
     messages.find(m=>m.texts).texts[0].text], [900,900,'new']);
 });
+
+for (const modern of [false,true]) test('nested quote stubs preserve complete metrics and text, modern='+modern, async t=>{
+  const { w,messages }=setup(t);
+  const url=modern?api+'/graphql/q/HomeTimeline':'https://x.com/i/api/graphql/q/UserTweets';
+  const id='931', now=Date.now()-3600000;
+  const full={__typename:'Tweet',rest_id:id, views:{count:'900',state:'EnabledWithCount'},
+    ...(modern?{details:{created_at_ms:now,full_text:'original'}}:{legacy:{created_at:new Date(now).toISOString(),full_text:'original'}})};
+  const stub={__typename:'Tweet',rest_id:id,...(modern?{core:{},id:'opaque',edit_control:{},legacy:{}}:{})};
+  const parent=modern?{quoted_tweet_results:{result:{quoted_tweet_results:{result:stub}}}}:{quotedRefResult:{result:stub}};
+  const deliver=data=>Object.assign(new w.XMLHttpRequest(),{responseURL:url,status:200,responseType:'json',response:{data}}).send();
+  const last=field=>messages.flatMap(m=>m[field]||[]).filter(r=>r.id===id).at(-1);
+  for(const batch of [[parent,full],[full,parent],[{nested_quoted_tweet_results:{result:stub}}],[parent]]) {
+    deliver(batch);
+    assert.equal(last('tweets').views,900);
+    assert.equal(last('texts').text,'original');
+  }
+  for (const invalid of [{...full,views:undefined},{...full,views:{state:'Disabled'}},{entry_id:'promoted-tweet-1',content:stub}]) {
+    deliver([full,invalid]); assert.equal(last('tweets').valid,false);
+  }
+});

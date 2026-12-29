@@ -197,6 +197,27 @@
     return null;
   }
 
+  // Match the two independent profile links in the name column. Only its
+  // sibling action belongs to this account, never a button higher in the list.
+  function modernAccountRows() {
+    const targets = [];
+    const followLabel = /^(?:follow(?:ing| back)?|unfollow|requested|关注|正在关注|回关|已关注|取消关注|已请求|追蹤|正在追蹤|跟隨|關注)$/i;
+    for (const account of document.querySelectorAll('a[tabindex="-1"][href^="/"] > span[dir="ltr"]')) {
+      const link = account.parentElement;
+      const handle = account.textContent.trim().match(/^@([a-zA-Z0-9_]{1,15})$/)?.[1]?.toLowerCase();
+      if (!handle || link.pathname.toLowerCase() !== '/' + handle || link.origin !== location.origin) continue;
+      const column = link.parentElement?.parentElement;
+      const row = column?.parentElement;
+      if (!row || row.closest('article, nav, header, [role="menu"], [role="dialog"], [role="tooltip"], [data-testid="UserCell"], [data-slot*="hover"], [data-slot*="popover"], [data-base-ui-portal]')) continue;
+      const names = [...column.querySelectorAll(':scope > span > a[href]')].filter(a =>
+        a !== link && a.origin === location.origin && a.pathname.toLowerCase() === '/' + handle && a.querySelector(':scope > div[dir="auto"]'));
+      const buttons = row.querySelectorAll(':scope > span > button[data-slot="xds-button"]');
+      if (names.length !== 1 || buttons.length !== 1 || !followLabel.test(buttons[0].textContent.trim())) continue;
+      targets.push({ root: row, anchor: link, handle, mode: 'after' });
+    }
+    return targets;
+  }
+
   function authorHeader(header) {
     const name = header.firstElementChild;
     if (!name) return null;
@@ -702,18 +723,7 @@
     const targets = [];
     const inferred = fallbackAuthors();
     if (enabled) {
-      const handle = currentProfilePageHandle();
-      if (handle && !document.querySelector('[data-testid="primaryColumn"]')) {
-        // Match both the profile's own follower link and its full account label.
-        for (const link of document.querySelectorAll('main a[href$="/verified_followers"], main a[href$="/followers"]')) {
-          if (link.closest('article') || link.origin !== location.origin || link.pathname.split('/')[1]?.toLowerCase() !== handle) continue;
-          const section = link.parentElement?.parentElement;
-          const title = section?.querySelector('h1');
-          if (!title || ![...section.querySelectorAll('span[dir="ltr"]')].some(n => n.textContent.trim().toLowerCase() === '@' + handle)) continue;
-          targets.push({ root: section, anchor: title, handle, mode: 'after' });
-          break;
-        }
-      }
+      targets.push(...modernAccountRows());
       for (const cell of document.querySelectorAll('[data-testid="UserCell"]')) {
         const profile = profileLink(cell);
         if (profile) targets.push({ root: cell, anchor: profile.link, handle: profile.handle, mode: 'after' });

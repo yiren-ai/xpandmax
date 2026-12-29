@@ -36,7 +36,11 @@
     titleTimer = null;
     if (!settingsReady) return;
     const title = document.title;
+    // Synchronous, payload-free handoff. The isolated world keeps the old
+    // bounded fallback when the page has no modern title guard.
+    const syncPageTitle = () => !window.dispatchEvent(new Event('xpandmax:sync-title', { cancelable: true }));
     if (!active('hideNotificationCount')) {
+      syncPageTitle();
       previousWrite = lastWrite = -Infinity;
       if (savedUnreadTitle && savedUnreadTitle.replace(UNREAD_TITLE, '') === title) {
         document.title = savedUnreadTitle;
@@ -45,11 +49,16 @@
       return;
     }
     if (!UNREAD_TITLE.test(title)) {
+      syncPageTitle();
       if (savedUnreadTitle?.replace(UNREAD_TITLE, '') !== title) savedUnreadTitle = null;
       return;
     }
     // 页面连续恢复未读数时让出标题，不用定时器重试。保留页面内的角标隐藏。
     const now = performance.now();
+    if (syncPageTitle()) {
+      savedUnreadTitle = null;
+      return;
+    }
     if (now - previousWrite < TITLE_WINDOW_MS) {
       savedUnreadTitle = null;
       return;
@@ -86,6 +95,9 @@
     return true;
   };
 
+  document.addEventListener('DOMContentLoaded', () => {
+    if (settingsReady && active('hideNotificationCount') && document.querySelector('[data-slot^="xds-"],ul[data-virtualized]')) syncTitle();
+  }, { once:true });
   apply();
   let titleObserved = observeTitle();
   if (!document.documentElement || !titleObserved) {

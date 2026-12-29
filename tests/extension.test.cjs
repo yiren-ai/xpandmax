@@ -859,3 +859,46 @@ test('关闭信息流简介后作者卡只留一行，引用摘要隐藏，展�
     assert.equal(quote.querySelector('[data-xfc-summary]').hidden, false);
   } finally { dom.window.close(); }
 });
+
+function accountRow(name,button='Follow'){
+  return '<div><div><span><a href="/'+name+'"><div dir="auto">Name</div></a><div><svg></svg><a href="/org"><img></a></div></span>'+
+    '<span><a tabindex="-1" href="/'+name+'"><span dir="ltr">@'+name+'</span></a></span></div>'+
+    '<span><button data-slot="xds-button">'+button+'</button></span></div>';
+}
+for (const modern of [false,true]) {
+  test('profile heading keeps only native statistics, modern='+modern, async t=>{
+    const {w,main}=setup('<section><h1>Example</h1><span dir="ltr">@demo</span><div><a href="/demo/followers">Followers</a></div></section>');
+    t.after(()=>w.close());
+    if(modern) main.removeAttribute('data-testid');
+    w.history.pushState({},'', '/demo');
+    send(w,[{handle:'demo',count:777}]);await tick();
+    assert.equal(main.querySelector('[data-xfc-badge]'),null);
+  });
+  test('account rows reuse the same pending, preview and relation UI, modern='+modern,async t=>{
+    const {w,main}=setup(modern?accountRow('Demo','正在关注'):cell('Demo'));
+    t.after(()=>w.close());
+    const badge=()=>main.querySelector('[data-xfc-badge]');
+    await tick();assert.equal(badge()?.textContent,'粉丝 —');
+    send(w,[{handle:'Demo',count:345,createdAt:Date.UTC(2011,2,1),following:true,followedBy:true}]);await tick();
+    assert.match(main.textContent,/粉丝 345.*2011年.*互关/);
+    badge().focus();assert.match(w.document.querySelector('[data-xfc-preview]').textContent,/345/);
+    for(const a of main.querySelectorAll('a[href="/Demo"]')){
+      a.href='/Other';
+      if(a.textContent==='@Demo') a.firstChild.textContent='@Other';
+    }
+    main.querySelector('[data-testid^="UserAvatar"]')?.remove();
+    await tick();assert.equal(badge()?.textContent,'粉丝 —');assert.doesNotMatch(main.textContent,/345|互关|2011年/);
+    send(w,[{handle:'Other',count:765,followedBy:true}]);await tick();
+    assert.match(main.textContent,/765.*关注了你/);
+    w.document.documentElement.dataset.xfcShowAuthorProfile='false';await tick();assert.equal(badge(),null);
+  });
+}
+test('account card recognition rejects ambiguous, unrelated and floating rows',async t=>{
+  const r=accountRow('Demo');
+  const {w,main}=setup('<div role="link" data-href="/Demo">'+r+'</div><article>'+r+'</article><nav>'+r+'</nav>'+
+    '<div role="menu">'+r+'</div><div data-slot="xds-hover-card">'+r+'</div>'+
+    r.replace('href="/Demo"','href="/Other"')+r.replace('</button>','</button><button data-slot="xds-button">Follow</button>')+accountRow('Demo','Subscribe'));
+  t.after(()=>w.close());await tick();
+  assert.equal(main.querySelectorAll('[data-xfc-badge]').length,1);
+  assert.ok(main.firstElementChild.querySelector('[data-xfc-badge]'));
+});

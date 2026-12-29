@@ -971,21 +971,45 @@ test('narrow account from header survives bottom bar removal, wide navigation ta
   assert.equal(w.xpandmaxOwnHandle(),'');
 });
 
-test('remembered account is display-only, never a narrow binding identity',async t=>{
-  const {w,sendLists}=setupPage({html:bottomNav+'<main></main>',saved:{specialFollowState:{lastViewerHandle:'remembered',accounts:{}}}});
-  t.after(()=>w.close());
-  const item={id:'654',name:'VIP',mode:'Private',pinned:true};
-  assert.equal(w.xpandmaxViewerHandle(),'');
-  assert.equal(w.xpandmaxOwnHandle(),'remembered');
-  w.xpandmaxSpecialFollow.bindList(item);
-  assert.equal(w.xpandmaxSpecialFollow.getBoundList(),null);
-  sendLists({kind:'pinned',lists:[item]});await tick();
-  assert.equal(w.xpandmaxSpecialFollow.getBoundList(),null);
+test('saved viewer is the narrow binding fallback until navigation identifies the current account', t => {
+  const { w, stored } = setupPage({
+    html: bottomNav + '<main></main>',
+    saved: { specialFollowState: { lastViewerHandle: 'remembered', accounts: {} } }
+  });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  assert.equal(w.xpandmaxViewerHandle(), '');
+  assert.equal(w.xpandmaxOwnHandle(), 'remembered');
+  api.bindList({ id: '654', name: 'VIP', mode: 'Private' });
+  assert.equal(api.getBoundList()?.id, '654');
+  assert.equal(stored.specialFollowState.accounts.remembered.list.id, '654');
   const nav=w.document.querySelector('nav');
   nav.insertAdjacentHTML('beforeend','<a href="/one"></a><a href="/two"></a>');
   assert.equal(w.xpandmaxOwnHandle(),'');
   nav.innerHTML='<a href="/home" data-testid="AppTabBar_Home_Link"></a><a href="/notifications"></a>';
   assert.equal(w.xpandmaxOwnHandle(),'');
+  nav.innerHTML = '<a href="/home"></a><a href="/current" aria-label="Profile"></a>';
+  api.bindList({ id: '655', name: 'New list', mode: 'Private' });
+  assert.equal(stored.specialFollowState.accounts.current.list.id, '655');
+  assert.equal(stored.specialFollowState.accounts.remembered.list.id, '654');
+});
+
+test('pinned lists received before navigation bind to the saved viewer and survive navigation mounting', async t => {
+  const { w, sendLists, stored } = setupPage({
+    html: '<main></main>',
+    saved: { specialFollowState: { lastViewerHandle: 'saved_owner', accounts: {} } }
+  });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  sendLists({ kind: 'pinned', lists: [{ id: '656', name: 'VIP', mode: 'Private', pinned: true }] });
+  await tick();
+  assert.equal(api.getBoundList()?.id, '656');
+  assert.equal(stored.specialFollowState.accounts.saved_owner.list.id, '656');
+  w.document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/home"></a><a href="/saved_owner"></a></nav>');
+  await tick();
+  assert.equal(api.getBoundList()?.id, '656');
+  assert.equal(api.getKnownLists().length, 1);
+  assert.equal(api.getKnownLists()[0].id, '656');
 });
 
 test('narrow avatar must identify one account outside other UI',t=>{
@@ -999,8 +1023,8 @@ test('narrow avatar must identify one account outside other UI',t=>{
   assert.equal(w.xpandmaxOwnHandle(),'');
 });
 
-test('narrow profile needs a known viewer and cannot bind using tab history',async t=>{
-  const {w}=setupPage({url:'https://x.com/writer',html:bottomNav+
+test('tab-only viewer enables a narrow profile trigger but binding uses _default',async t=>{
+  const {w,stored}=setupPage({url:'https://x.com/writer',html:bottomNav+
     '<main><section><div><button data-slot="xds-menu-trigger" aria-haspopup="menu">…</button></div>'+
     '<div><h1>Writer</h1><span dir="ltr">@writer</span><div><a href="/writer/followers">Followers</a></div></div></section></main>'});
   t.after(()=>w.close());
@@ -1013,6 +1037,11 @@ test('narrow profile needs a known viewer and cannot bind using tab history',asy
   w.history.pushState({},'','/writer');
   assert.equal(w.xpandmaxViewerHandle(),'');
   assert.ok(api.profileTrigger('writer'));
+  assert.equal(w.xpandmaxOwnHandle(), 'owner');
+  assert.equal(api.lastViewer(), '');
   api.bindList({id:'321',name:'VIP',mode:'Private'});
-  assert.equal(api.getBoundList(),null);
+  assert.equal(api.getBoundList()?.id, '321');
+  assert.equal(stored.specialFollowState.accounts._default.list.id, '321');
+  assert.equal(stored.specialFollowState.accounts.owner?.list ?? null, null);
+  assert.equal(stored.specialFollowState.lastViewerHandle, '');
 });

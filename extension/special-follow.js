@@ -227,7 +227,6 @@
   }
 
   function bindList(item, { clearMembers = true } = {}) {
-    if (item && !detectViewerHandle() && (storageState.lastViewerHandle || globalThis.xpandmaxOwnHandle?.())) return null;
     const clean = sanitizeList(item);
     const account = ensureAccount();
     if (!clean) {
@@ -250,8 +249,7 @@
 
   function mergeKnownLists(lists, allowAutoBind = true, viewerHint = '') {
     if (!Array.isArray(lists) || !lists.length) return false;
-    const detected = detectViewerHandle() || normalizeHandle(viewerHint);
-    if (!detected && (storageState.lastViewerHandle || globalThis.xpandmaxOwnHandle?.())) return false;
+    const detected = detectViewerHandle() || normalizeHandle(viewerHint) || storageState.lastViewerHandle;
     const key = detected || '_default';
     if (detected && storageState.accounts._default && !storageState.accounts[detected]) {
       storageState.accounts[detected] = storageState.accounts._default;
@@ -539,7 +537,7 @@
             warning.hidden = false;
             return;
           }
-          if (!bindList(item)) return;
+          bindList(item);
           closeBindModal();
           showToast(pendingHandle
             ? tr('已绑定「{name}」，再点一次星标即可将 @{h} 加入特别关注', { name: item.name, h: pendingHandle })

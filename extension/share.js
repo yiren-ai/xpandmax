@@ -327,7 +327,9 @@
       texts.delete(record.id);
       texts.set(record.id, record);
     }
-    while (texts.size > MAX_RECORDS) texts.delete(texts.keys().next().value);
+    const working = globalThis.xpandmaxWorkingSet;
+    if (working) working.trim(texts, working.posts);
+    else while (texts.size > MAX_RECORDS) texts.delete(texts.keys().next().value);
   });
 
   window.xpandmaxShare = Object.freeze({ toMarkdown });

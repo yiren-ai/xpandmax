@@ -305,7 +305,7 @@ test('弹窗屏蔽垃圾帖旁显示生效词数，默认词与存储变化一�
   } finally { dom.window.close(); }
 });
 
-test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保存草稿后刷新', async () => {
+test('弹窗只询问当前页显示计数，未连接时提醒保存草稿后刷新', async () => {
   for (const scenario of ['normal-X', 'old-X', 'other-site', 'restricted']) {
     const connected = scenario === 'normal-X';
     const popup = new JSDOM(fs.readFileSync('extension/popup.html', 'utf8'), { runScripts: 'outside-only' });
@@ -336,6 +336,7 @@ test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保�
     };
     try {
       page.window.chrome = popup.window.chrome = chrome;
+      page.window.xpandmaxPageHealth = () => ({ posts: 2, recognized: 2, authors: 2, rates: 2, stars: 1 });
       page.window.eval(settingsScript);
       popup.window.eval(popupScript);
       await new Promise(resolve => setImmediate(resolve));
@@ -344,11 +345,11 @@ test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保�
       ]);
       const tip = popup.window.document.getElementById('refresh-tip');
       assert.equal(tip.hidden, connected);
-      assert.match(tip.textContent, /^如果 X 页面没有变化，.*新标签页打开 X.*保存草稿.*刷新 X 页面。$/);
+      if (!connected) assert.match(tip.textContent, /当前页面没有回应。.*请打开 X。已在 X 时，先保存草稿再刷新。/s);
       assert.doesNotMatch(tip.textContent, /异常|故障|刷新当前/);
       const power = popup.window.document.getElementById('extension-enabled');
       power.click();
-      assert.equal(tip.hidden, connected);
+      assert.equal(tip.hidden, true);
       power.click();
       assert.equal(tip.hidden, connected);
       assert.equal(page.window.document.querySelector('textarea').value, 'draft');

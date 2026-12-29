@@ -129,7 +129,9 @@
       profiles.delete(handle);
       profiles.set(handle, cached);
     }
-    while (profiles.size > 5000) profiles.delete(profiles.keys().next().value);
+    const working = globalThis.xpandmaxWorkingSet;
+    if (working) working.trim(profiles, working.users);
+    else while (profiles.size > 5000) profiles.delete(profiles.keys().next().value);
     if (updated) schedule();
   });
 

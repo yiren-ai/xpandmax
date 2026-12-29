@@ -10,6 +10,24 @@
   const tweets = new Map();
   const texts = new Map();
   const MAX_TEXT = 30000;
+
+  // Only under eviction pressure, keep keys used by posts near the viewport.
+  function trim(map, profiles = false) {
+    if (map.size <= MAX_USERS) return;
+    const keep = new Set();
+    const selector = profiles ? '[data-xfc-handle]' : 'article a[href*="/status/"], [data-slot="embedded-tweet-frame"][data-href]';
+    for (const node of document.querySelectorAll(selector)) {
+      const box = node.getBoundingClientRect();
+      if (box.bottom < -innerHeight || box.top > innerHeight * 2) continue;
+      const key = profiles ? node.dataset.xfcHandle : (node.getAttribute('href') || node.dataset.href)?.match(/\/status\/(\d+)/)?.[1];
+      if (key) keep.add(key);
+    }
+    for (const key of map.keys()) {
+      if (!keep.has(key)) map.delete(key);
+      if (map.size <= MAX_USERS) return;
+    }
+    while (map.size > MAX_USERS) map.delete(map.keys().next().value);
+  }
   let pinnedListsCache = null;
   const ownedListsCache = new Map();
   const listMembersCache = new Map();
@@ -220,53 +238,61 @@
     const stack = [{ node: root, promoted: false }];
     const records = new Map();
     const textRecords = new Map();
+    let postCandidates = 0;
     let visited = 0;
     const now = Date.now();
     while (stack.length && visited++ < 50000) {
       const { node, promoted: inherited } = stack.pop();
       if (!node || typeof node !== 'object') continue;
-      const promoted = inherited || Object.hasOwn(node, 'promotedMetadata')
-        || Object.hasOwn(node, 'promoted_metadata') || /^promoted-/.test(node.entryId || node.entry_id || '');
-      const id = node.rest_id ?? node.legacy?.id_str;
-      if ((node.__typename === 'Tweet' || (node.legacy?.created_at && !node.legacy.screen_name) || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
-        const raw = node.views?.count;
-        const views = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
-        const createdAt = postTime(node);
-        const visible = node.views?.state === 'EnabledWithCount'
-          || (node.details?.created_at_ms != null && node.views && !Object.hasOwn(node.views, 'state'));
-        const record = { id, observedAt: now, valid: !promoted && !!visible
-          && Number.isSafeInteger(views) && views >= 0 && Number.isFinite(createdAt) && createdAt <= now };
-        if (promoted) record.promoted = true;
-        const quoted = node.quoted_tweet_results?.result ?? node.quoted_status_result?.result;
-        const quotedId = node.legacy?.quoted_status_id_str ?? node.quoted_tweet_results?.rest_id ?? quoted?.rest_id ?? quoted?.tweet?.rest_id;
-        if (typeof quotedId === 'string' && /^\d{1,25}$/.test(quotedId)) record.quotedId = quotedId;
-        if (!promoted) {
-          const textRecord = tweetTextRecord(node, id, record.quotedId, now);
-          if (textRecord) textRecords.set(id, textRecord);
+      let promoted = inherited;
+      try {
+        promoted = inherited || Object.hasOwn(node, 'promotedMetadata')
+          || Object.hasOwn(node, 'promoted_metadata') || /^promoted-/.test(node.entryId || node.entry_id || '');
+        const id = node.rest_id ?? node.legacy?.id_str;
+        if (node.__typename === 'Tweet' && (node.details || node.views || node.legacy)) postCandidates++;
+        if ((node.__typename === 'Tweet' || (node.legacy?.created_at && !node.legacy.screen_name) || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
+          const raw = node.views?.count;
+          const views = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+          const createdAt = postTime(node);
+          const visible = node.views?.state === 'EnabledWithCount'
+            || (node.details?.created_at_ms != null && node.views && !Object.hasOwn(node.views, 'state'));
+          const record = { id, observedAt: now, valid: !promoted && !!visible
+            && Number.isSafeInteger(views) && views >= 0 && Number.isFinite(createdAt) && createdAt <= now };
+          if (promoted) record.promoted = true;
+          const quoted = node.quoted_tweet_results?.result ?? node.quoted_status_result?.result;
+          const quotedId = node.legacy?.quoted_status_id_str ?? node.quoted_tweet_results?.rest_id ?? quoted?.rest_id ?? quoted?.tweet?.rest_id;
+          if (typeof quotedId === 'string' && /^\d{1,25}$/.test(quotedId)) record.quotedId = quotedId;
+          if (!promoted) {
+            const textRecord = tweetTextRecord(node, id, record.quotedId, now);
+            if (textRecord) textRecords.set(id, textRecord);
+          }
+          if (record.valid) {
+            Object.assign(record, { views, createdAt });
+            for (const [field, source] of Object.entries({ likes: 'favorite_count', reposts: 'retweet_count', replies: 'reply_count', bookmarks: 'bookmark_count' })) {
+              const value = node.counts?.[source] ?? node.legacy?.[source];
+              if (Number.isSafeInteger(value) && value >= 0) record[field] = value;
+            }
+            const authorNode = resultUser(node.core?.user_results?.result);
+            const authorHandle = authorNode?.core?.screen_name ?? authorNode?.legacy?.screen_name ?? authorNode?.screen_name;
+            if (typeof authorHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(authorHandle)) {
+              record.authorHandle = authorHandle.toLowerCase();
+            }
+            const authorFollowers = authorNode?.relationship_counts?.followers
+              ?? authorNode?.legacy?.followers_count ?? authorNode?.followers_count;
+            if (Number.isSafeInteger(authorFollowers) && authorFollowers >= 0) {
+              record.authorFollowers = authorFollowers;
+            }
+          }
+          // If any occurrence belongs to an ad, fail closed for that response.
+          if (records.get(id)?.valid !== false || (promoted && !records.get(id)?.promoted)) records.set(id, record);
         }
-        if (record.valid) {
-          Object.assign(record, { views, createdAt });
-          for (const [field, source] of Object.entries({ likes: 'favorite_count', reposts: 'retweet_count', replies: 'reply_count', bookmarks: 'bookmark_count' })) {
-            const value = node.counts?.[source] ?? node.legacy?.[source];
-            if (Number.isSafeInteger(value) && value >= 0) record[field] = value;
-          }
-          const authorNode = resultUser(node.core?.user_results?.result);
-          const authorHandle = authorNode?.core?.screen_name ?? authorNode?.legacy?.screen_name ?? authorNode?.screen_name;
-          if (typeof authorHandle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(authorHandle)) {
-            record.authorHandle = authorHandle.toLowerCase();
-          }
-          const authorFollowers = authorNode?.relationship_counts?.followers
-            ?? authorNode?.legacy?.followers_count ?? authorNode?.followers_count;
-          if (Number.isSafeInteger(authorFollowers) && authorFollowers >= 0) {
-            record.authorFollowers = authorFollowers;
-          }
-        }
-        // If any occurrence belongs to an ad, fail closed for that response.
-        if (records.get(id)?.valid !== false || (promoted && !records.get(id)?.promoted)) records.set(id, record);
-      }
+      } catch { continue; } // Malformed data is confined to this record.
       for (const value of publicChildren(node)) {
         if (value && typeof value === 'object') stack.push({ node: value, promoted });
       }
+    }
+    if (postCandidates && !records.size) {
+      window.postMessage({ channel: CHANNEL, type: 'unrecognized-posts', count: postCandidates }, location.origin);
     }
     for (const [id, record] of records) {
       if (orderOf.get(tweets.get(id)) > order) {
@@ -279,7 +305,7 @@
       tweets.set(id, record);
     }
     for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
-    while (tweets.size > MAX_USERS) tweets.delete(tweets.keys().next().value);
+    trim(tweets);
     publishTweets([...records.values()]);
     for (const [id, record] of textRecords) {
       if (orderOf.get(texts.get(id)) > order) { textRecords.delete(id); continue; }
@@ -288,7 +314,7 @@
       texts.set(id, record);
     }
     for (const [id, record] of texts) if (now - record.observedAt >= TTL) texts.delete(id);
-    while (texts.size > MAX_USERS) texts.delete(texts.keys().next().value);
+    trim(texts);
     publishTexts([...textRecords.values()]);
   }
 
@@ -610,7 +636,7 @@
       users.set(record.handle, cached);
       updates.push(update);
     }
-    while (users.size > MAX_USERS) users.delete(users.keys().next().value);
+    trim(users, true);
     publish(updates);
     consumeLists(json, url, ids, now);
   }
@@ -741,6 +767,7 @@
     if (document.readyState !== 'loading') return;
     const page = initialPage(location.pathname);
     const seen = new Set();
+    let retained = 0;
     function inspect(node) {
       if (node.localName !== 'script' || node.hasAttribute('src')) return;
       const source = node.textContent;
@@ -750,7 +777,14 @@
         if (seen.has(json)) return;
         const packet = parseJsonSafe(json);
         if (!packet?.data || typeof packet.data !== 'object') return;
+        // Bound both the number and total length of transient packet keys.
+        while (seen.size >= 256 || retained + json.length > 4000000) {
+          const oldest = seen.values().next().value;
+          retained -= oldest.length;
+          seen.delete(oldest);
+        }
         seen.add(json);
+        retained += json.length;
         // Keep unexpected field types in one response isolated from siblings.
         try { consume(packet, null, Date.now()); } catch { /* Ignore malformed data. */ }
       });

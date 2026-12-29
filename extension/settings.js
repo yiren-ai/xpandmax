@@ -98,7 +98,9 @@
   }
   if (!globalThis.chrome?.storage?.local) return;
   chrome.runtime.onMessage?.addListener((message, sender, reply) => {
-    if (sender.id === chrome.runtime.id && message?.type === 'xpandmax:settings-ping') reply(true);
+    if (sender.id !== chrome.runtime.id || message?.type !== 'xpandmax:settings-ping') return;
+    try { reply(globalThis.xpandmaxPageHealth?.() ?? true); }
+    catch { reply(true); }
   });
   chrome.storage.local.get(defaults, saved => {
     if (chrome.runtime.lastError) return;

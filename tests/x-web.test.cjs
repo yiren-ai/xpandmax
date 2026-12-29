@@ -303,3 +303,11 @@ test('a late, older response cannot replace a newer tweet, share text or author 
   assert.deepEqual([messages.find(m=>m.tweets).tweets[0].views, messages.find(m=>m.users).users[0].count,
     messages.find(m=>m.texts).texts[0].text], [900,900,'new']);
 });
+
+test('malformed records cannot swallow good neighbours in the same GraphQL response',async t=>{
+  const { w,messages }=setup(t);
+  const good={ __typename:'Tweet',rest_id:'890',details:{created_at_ms:Date.now()-1000,full_text:'ok'},views:{count:5} };
+  await w.fetch(web('HomeTimeline'),{json:{data:[good,{entry_id:{toString:0}}]}});
+  await wait();
+  assert.equal(messages.find(m=>m.tweets)?.tweets[0].id,'890');
+});

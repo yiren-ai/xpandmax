@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export async function checkPopupHealth(context, check, id, output) {
+  const folder = path.join(output, 'health');
+  await fs.mkdir(folder, {recursive:true});
+  const tab=await context.newPage();
+  const worker=context.serviceWorkers()[0];
+  await tab.route('https://x.com/home',r=>r.fulfill({contentType:'text/html',body:`
+    <!doctype html><meta charset="utf-8"><nav><a href="/sample_me" aria-label="Profile">Me</a></nav>
+    <main><article><div class="@container/post">
+    <div id="r-author"><a href="/sample_1">Demo</a></div>
+    <a id="r-time" href="/sample_1/status/301">1h</a>
+    <button aria-label="More">…</button></div>
+    <div role="group"><div data-engagement-action="like"><button>10</button></div></div></article></main>`}));
+  let response;
+  await tab.route('https://api.x.com/graphql/test/HomeTimeline',r=>r.fulfill({
+    headers:{'Access-Control-Allow-Origin':'https://x.com'},json:{data:response}
+  }));
+  await tab.goto('https://x.com/home');
+  const current = await worker.evaluate(async()=>{const [t]=await chrome.tabs.query({active:true,currentWindow:true});return {id:t.id,hasUrl:!!t.url};});
+  assert.equal(current.hasUrl,false);
+  const ping = () => worker.evaluate(tabId=>chrome.tabs.sendMessage(tabId,{type:'xpandmax:settings-ping'},{frameId:0}),current.id);
+  const request = () => tab.evaluate(()=>fetch('https://api.x.com/graphql/test/HomeTimeline').then(r=>r.json()).then(()=>true));
+  const popup=await context.newPage();
+  // A standalone popup.html tab would otherwise query itself. Redirect only
+  // that tab selection; the sender, top-frame message and data are native.
+  await popup.addInitScript(tabId=>{
+    if (location.protocol !== 'chrome-extension:') return;
+    chrome.tabs.query=async()=>[{id:window.fixtureDisconnected ? -101 : tabId}];
+    const native=chrome.tabs.sendMessage.bind(chrome.tabs);
+    chrome.tabs.sendMessage=(...args)=>window.fixtureState ? Promise.resolve(window.fixtureState) : native(...args);
+    const all=chrome.permissions.getAll.bind(chrome.permissions);
+    chrome.permissions.getAll=async()=>window.fixtureRestricted ? {origins:[]} : all();
+  },current.id);
+  await popup.goto('chrome-extension://'+id+'/popup.html');
+  async function snapshot(lang,name,kind) {
+    await popup.waitForFunction(k=>document.querySelector('#refresh-tip').dataset.kind===k,kind,{timeout:5500});
+    const dimensions=await popup.evaluate(()=>[document.body.offsetHeight,document.body.scrollWidth]);
+    assert.ok(dimensions[0]<=600 && dimensions[1]<=340,name+' '+dimensions);
+    await popup.locator('body').screenshot({animations:'disabled',path:path.join(folder,lang+'-'+name+'.png')});
+  }
+  const user={core:{screen_name:'sample_1'},relationship_counts:{followers:345}};
+  for(const lang of ['zh','en']){
+    if(lang==='en') await popup.locator('#lang-switch').click();
+    await tab.reload();
+    await snapshot(lang,'waiting','waiting');
+    response={user}; await request();
+    await popup.waitForFunction(()=>document.querySelector('.page-state')?.dataset.state==='ok');
+    await snapshot(lang,'partial','waiting');
+    response={__typename:'Tweet',rest_id:'301',core:{user_results:{result:user}},
+      details:{created_at_ms:Date.now()-3600000,full_text:'sample'},views:{count:'6100'}};
+    await request();
+    await snapshot(lang,'normal','normal');
+    const summary=await ping();
+    assert.ok(Object.values(summary).every(n=>Number.isSafeInteger(n)));
+    assert.equal(summary.authors,1);assert.equal(summary.rates,1);
+    await popup.locator('#show-tweet-velocity').uncheck();
+    await snapshot(lang,'feature-off','normal');
+    await popup.locator('#show-tweet-velocity').check();
+    await popup.locator('#extension-enabled').uncheck();
+    await snapshot(lang,'off','off');
+    await popup.locator('#extension-enabled').check();
+    await tab.evaluate(()=>document.querySelector('article').innerHTML='<p>Unrecognized post</p>');
+    await snapshot(lang,'structure','structure');
+    await tab.evaluate(()=>document.querySelector('article').remove());
+    await snapshot(lang,'empty','empty');
+    await popup.evaluate(()=>{window.fixtureState=true});
+    await snapshot(lang,'unknown','unknown');
+    await popup.evaluate(()=>{window.fixtureState={posts:0,loading:1}});
+    await snapshot(lang,'loading','loading');
+    await popup.evaluate(()=>{window.fixtureState=null;window.fixtureDisconnected=true});
+    await snapshot(lang,'disconnected','disconnected');
+    await popup.evaluate(()=>{window.fixtureRestricted=true});
+    await snapshot(lang,'access','access');
+    if(lang==='en'){
+      const opened=context.waitForEvent('page');
+      await popup.locator('#open-access').click();
+      const details=await opened;
+      await details.waitForURL('chrome://extensions/?id='+id);
+      await details.close();
+    }
+    await popup.evaluate(()=>{window.fixtureRestricted=false;window.fixtureDisconnected=false});
+    await tab.reload();
+    await snapshot(lang,'waiting','waiting');
+    response={...response,views:{state:'Disabled'}};
+    await request();
+    await snapshot(lang,'unavailable','unavailable');
+    await tab.reload();
+    response={__typename:'Tweet',views:{count:'111'}, details:{full_text:'未识别的编号'}};
+    await request();
+    await snapshot(lang,'bad-data','structure');
+  }
+  await popup.evaluate(()=>localStorage.removeItem('xpand-lang'));
+  await popup.close();await tab.close();
+  check('popup-page-health','Bilingual live updates, aggregate-only ping, enabled and disabled states, permission guidance and native details link');
+}

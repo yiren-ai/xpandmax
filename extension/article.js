@@ -195,6 +195,7 @@
     if (control.hasAttribute('data-xfc-article-toggle') && enabled.has(key)) enabled.delete(key);
     else {
       enabled.add(key);
+      while (enabled.size > 200) enabled.delete(enabled.values().next().value);
       window.xpandmaxTranslations?.enable();
     }
     schedule();

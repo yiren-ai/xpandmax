@@ -204,8 +204,8 @@
     const followLabel = /^(?:follow(?:ing| back)?|unfollow|requested|关注|正在关注|回关|已关注|取消关注|已请求|追蹤|正在追蹤|跟隨|關注)$/i;
     for (const account of document.querySelectorAll('a[tabindex="-1"][href^="/"] > span[dir="ltr"]')) {
       const link = account.parentElement;
-      const handle = account.textContent.trim().match(/^@([a-zA-Z0-9_]{1,15})$/)?.[1]?.toLowerCase();
-      if (!handle || link.pathname.toLowerCase() !== '/' + handle || link.origin !== location.origin) continue;
+      const handle = link.pathname.match(/^\/([a-zA-Z0-9_]{1,15})$/)?.[1]?.toLowerCase();
+      if (!handle || link.origin !== location.origin || account.textContent.trim().toLowerCase() !== '@' + handle) continue;
       const column = link.parentElement?.parentElement;
       const row = column?.parentElement;
       if (!row || row.closest('article, nav, header, [role="menu"], [role="dialog"], [role="tooltip"], [data-testid="UserCell"], [data-slot*="hover"], [data-slot*="popover"], [data-base-ui-portal]')) continue;
@@ -706,7 +706,7 @@
         linksRow,
         'data-xfc-dossier-pinned',
         record.pinnedTweetId ? tr('查看置顶帖') : '',
-        record.pinnedTweetId ? `https://x.com/${profile.handle}/status/${record.pinnedTweetId}` : '',
+        record.pinnedTweetId ? `https://x.com/${encodeURIComponent(profile.handle)}/status/${record.pinnedTweetId}` : '',
         tr('打开 @{h} 的置顶帖', { h: profile.handle }),
         'bookmark'
       );

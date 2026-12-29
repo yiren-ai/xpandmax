@@ -70,11 +70,7 @@
     try { window.sessionStorage?.setItem(HOME_TAB_STORAGE_KEY, String(index)); } catch { /* ignore */ }
   }
 
-  function detectViewerHandle() {
-    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]')?.getAttribute('href') || '';
-    const match = href.match(/^\/([a-zA-Z0-9_]{1,15})\/?$/);
-    return match ? match[1].toLowerCase() : '';
-  }
+  const detectViewerHandle = globalThis.xpandmaxViewerHandle || (() => '');
 
   function viewerKey() {
     return detectViewerHandle() || storageState.lastViewerHandle || '_default';
@@ -691,19 +687,24 @@
       if (!section?.querySelector('h1') || ![...section.querySelectorAll('span[dir="ltr"]')]
         .some(n => normalizeText(n.textContent) === '@' + handle)) continue;
       for (const button of section.parentElement.querySelectorAll('button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]')) {
-        if (/^(?:More|更多)$/i.test(button.getAttribute('aria-label'))
-          && !button.closest('article, aside, nav, [role="tablist"], [role="dialog"], [role="alertdialog"]')) matches.add(button);
+        if (!button.closest('article, aside, nav, [role="tablist"], [role="dialog"], [role="alertdialog"]')) matches.add(button);
       }
     }
     return matches.size === 1 ? [...matches][0] : null;
   }
+
+  const listLabels = new Set([
+    'add/remove from lists', '从列表中添加/移除', '從列表加入/移除', 'リストから追加/削除', '리스트에서 추가/제거하기',
+    'agregar a/eliminar de listas', 'ajouter aux/retirer des listes', 'einfügen in/entfernen aus listen',
+    'aggiungi alle liste o rimuovi', 'adicionar/remover das listas'
+  ]);
 
   function findAddMemberItem(menu) {
     const matches = [...menu.querySelectorAll('[role="menuitem"]')].filter(node => {
       if (node.closest('[role="menu"]') !== menu || !isButtonEnabled(node)) return false;
       const href = node.getAttribute('href') ?? node.querySelector('a[href]')?.getAttribute('href');
       if (href != null) return href === '/i/lists/add_member' || href.startsWith('/i/lists/add_member?');
-      return ['add/remove from lists', '从列表中添加/移除'].includes(normalizeText(node.textContent));
+      return listLabels.has(normalizeText(node.textContent));
     });
     return matches.length === 1 ? matches[0] : null;
   }

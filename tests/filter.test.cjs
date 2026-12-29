@@ -58,6 +58,7 @@ function setup(html, saved = { contentFilterEnabled: true }, url = 'https://x.co
   w.postMessage = data => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w }));
   const store = storage(saved);
   w.chrome = store.chrome;
+  w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
   w.eval(rulesScript);
   w.eval(filterScript);
   return { dom, w, store, main: w.document.querySelector('main') };
@@ -95,7 +96,6 @@ test('总开关关闭后已屏蔽的帖子重新显示，打开后恢复屏蔽',
   const { dom, w, store, main } = setup(cell(tweet('spam1', '1', '同城约炮私我')) + cell(tweet('normal', '2', '今天写了个插件')));
   const shown = node => w.getComputedStyle(node).display !== 'none';
   try {
-    w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
     await tick();
     const [a, b] = main.querySelectorAll('article');
     assert.deepEqual([a, b].map(blocked), [true, false]);
@@ -229,6 +229,14 @@ test('新版正文过滤保留自己、已关注和白名单，引用卡片不�
     w.eval(fs.readFileSync('extension/content.js', 'utf8'));
     counts(w, [{ handle: 'friend', following: true }]);
     await tick();
-    assert.deepEqual([...main.querySelectorAll('article')].map(blocked), [false, false, false, true, false, false]);
+    const expected = [false, false, false, true, false, false];
+    assert.deepEqual([...main.querySelectorAll('article')].map(blocked), expected);
+    nav.setAttribute('aria-label', 'プロフィール');
+    nav.insertAdjacentHTML('beforebegin','<a href="/home">Home</a>');
+    await tick();
+    assert.deepEqual([...main.querySelectorAll('article')].map(blocked), expected);
+    nav.insertAdjacentHTML('afterend','<a href="/other">Other</a>');
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-filtered]').length, 0);
   } finally { w.close(); }
 });

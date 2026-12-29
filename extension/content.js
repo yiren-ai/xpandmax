@@ -212,8 +212,17 @@
       const names = [...column.querySelectorAll(':scope > span > a[href]')].filter(a =>
         a !== link && a.origin === location.origin && a.pathname.toLowerCase() === '/' + handle && a.querySelector(':scope > div[dir="auto"]'));
       const buttons = row.querySelectorAll(':scope > span > button[data-slot="xds-button"]');
-      if (names.length !== 1 || buttons.length !== 1 || !followLabel.test(buttons[0].textContent.trim())) continue;
-      targets.push({ root: row, anchor: link, handle, mode: 'after' });
+      if (names.length !== 1 || buttons.length !== 1) continue;
+      const button = buttons[0];
+      const known = followLabel.test(button.textContent.trim());
+      // If the button names a target, require the whole account, even
+      // when the short button text is familiar. RTL labels can end in @.
+      const label = (button.getAttribute('aria-label') || '').replace(/[\u061c\u200e\u200f\u2066-\u2069]/g, '');
+      const targetsInLabel = [...label.matchAll(/@(\w+)|(\w+)@/g)];
+      if (targetsInLabel.length || !known) {
+        if (targetsInLabel.length !== 1 || (targetsInLabel[0][1] || targetsInLabel[0][2]).toLowerCase() !== handle) continue;
+      }
+      targets.push({ root: row, anchor: link, handle, mode: 'after', modernAccount: true });
     }
     return targets;
   }
@@ -295,17 +304,15 @@
     const link = time || (frame && container.querySelector('span[data-base-ui-tooltip-trigger]'));
     const body = field('-text') || (detail || frame ? [...article.querySelectorAll('div[lang]')].find(own) : null);
     const nativeViews = samePost.some(node => /views?|查看|浏览|次观看/i.test(node.textContent));
-    const menus = frame ? [] : [...container.querySelectorAll('button[aria-label]')].filter(node =>
-      own(node) && !node.closest('[role="group"]') && /^(?:More|更多|更多选项)$/i.test(node.getAttribute('aria-label')));
+    const menus = frame ? [] : [...container.querySelectorAll('button')].filter(node =>
+      own(node) && !node.closest('[role="group"]') && (/^(?:More|更多|更多选项)$/i.test(node.getAttribute('aria-label'))
+        || node.matches('[data-slot="xds-menu-trigger"][aria-haspopup="menu"]')));
     return { header, handle, id: match[2], row: container, link, body, nativeViews,
       quote: !!frame, caret: menus.length === 1 ? menus[0] : null };
   }
   globalThis.xpandmaxWebPost = webPost;
 
-  function viewer() {
-    const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]');
-    return link?.getAttribute('href')?.match(/^\/(\w{1,15})\/?$/)?.[1].toLowerCase();
-  }
+  const viewer = globalThis.xpandmaxViewerHandle || (() => '');
 
   // X can omit the author test ID. Require a timestamp permalink and a matching
   // profile link in the same post. Never infer an author from body mentions.
@@ -744,6 +751,7 @@
     const liveRows = new Set();
     const liveFollows = new Set();
     const liveFollowSlots = new Set();
+    const ownHandle = viewer();
     for (const profile of targets) {
       const record = profileData(profile.handle);
       const known = record.count !== undefined;
@@ -832,7 +840,6 @@
         setOptionalPart(countToggle, 'data-xfc-special-pill', showSpecialPill ? tr('★ 特别关注') : '');
 
         const primaryHeader = post?.row ? post.header : article.querySelector(AUTHOR);
-        const ownHandle = viewer();
         const followState = window.xpandmaxFollow?.state(profile.handle);
         const isPrimaryAuthor = !isQuote && primaryHeader === profile.root;
         const canManageFollow = isPrimaryAuthor && !!primaryArticleCaret(article, post)
@@ -986,19 +993,23 @@
         liveProfiles.add(details);
       } else {
         const row = profile.mode === 'after' ? profile.anchor.parentElement : profile.anchor;
-        let badge = [...row.children].find(child => child.hasAttribute(BADGE));
-        if (badge && badge.dataset.xfcHandle !== profile.handle) { badge.remove(); badge = null; }
-        if (!badge) {
-          badge = document.createElement('span');
-          badge.setAttribute(BADGE, '');
-          badge.tabIndex = 0;
-          if (profile.mode === 'after') profile.anchor.insertAdjacentElement('afterend', badge);
-          else profile.anchor.append(badge);
+        let badge = null;
+        if (known || !profile.modernAccount) {
+          badge = [...row.children].find(child => child.hasAttribute(BADGE));
+          if (badge && badge.dataset.xfcHandle !== profile.handle) { badge.remove(); badge = null; }
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.setAttribute(BADGE, '');
+            badge.tabIndex = 0;
+            if (profile.mode === 'after') profile.anchor.insertAdjacentElement('afterend', badge);
+            else profile.anchor.append(badge);
+          }
+          badge.dataset.xfcHandle = profile.handle;
+          badge.dataset.xfcTheme = theme;
+          badge.dataset.xfcState = known ? 'ready' : 'pending';
+          setText(badge, known ? tr('粉丝 {n}', { n: formatCount(record.count) }) : tr('粉丝 —'));
+          liveBadges.add(badge);
         }
-        badge.dataset.xfcHandle = profile.handle;
-        badge.dataset.xfcTheme = theme;
-        badge.dataset.xfcState = known ? 'ready' : 'pending';
-        setText(badge, known ? tr('粉丝 {n}', { n: formatCount(record.count) }) : tr('粉丝 —'));
         const listMetaParts = [];
         if (joined) listMetaParts.push(joined.short);
         if (record.followedBy) listMetaParts.push(record.following ? tr('互关') : tr('关注了你'));
@@ -1007,7 +1018,7 @@
           if (!listMeta) {
             listMeta = document.createElement('span');
             listMeta.setAttribute('data-xfc-list-meta', '');
-            badge.insertAdjacentElement('afterend', listMeta);
+            (badge || profile.anchor).insertAdjacentElement('afterend', listMeta);
           }
           listMeta.dataset.xfcTheme = theme;
           setText(listMeta, listMetaParts.join(' · '));
@@ -1015,9 +1026,10 @@
         } else if (listMeta) {
           listMeta.remove();
         }
-        row.setAttribute('data-xfc-name-row', '');
-        liveRows.add(row);
-        liveBadges.add(badge);
+        if (badge || listMetaParts.length) {
+          row.setAttribute('data-xfc-name-row', '');
+          liveRows.add(row);
+        }
       }
     }
     document.querySelectorAll(`[${BADGE}]`).forEach(node => { if (!liveBadges.has(node)) node.remove(); });

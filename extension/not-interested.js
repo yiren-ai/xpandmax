@@ -37,7 +37,12 @@
     'pas intéressé par ce post',
     'dieser post interessiert mich nicht',
     'non mi interessa questo post',
-    'não tenho interesse neste post'
+    'não tenho interesse neste post',
+    'kein interesse an diesem post',
+    "ce post ne m'intéresse pas",
+    'il post non mi interessa',
+    '이 게시물에 관심 없음',
+    'esse post não me interessa'
   ]);
 
   const normalize = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();

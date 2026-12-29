@@ -53,6 +53,7 @@ function setup({ path = '/home', forYouSelected = true, withTabs = true, caretWr
   };
   const close = w.close.bind(w);
   w.close = () => { observers.forEach(observer => observer.disconnect()); close(); };
+  w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
   w.eval(followCode);
   w.eval(notInterestedCode);
   w.eval(contentCode);
@@ -276,3 +277,12 @@ test('pinned home tabs exclude other tablists and a closing Base UI menu', async
     assert.equal(f.w.xpandmaxNotInterested.isForYouTimeline(), false);
   } finally { f.w.close(); }
 });
+
+for (const label of ['Kein Interesse an diesem Post',"Ce post ne m'intéresse pas",'Il post non mi interessa',
+  '이 게시물에 관심 없음','Esse post não me interessa']) {
+  test('localized dismissal: '+label,async t=>{
+    const f=setup();t.after(()=>f.w.close());
+    await f.ready(); f.nativeMenu([label]);await f.start();
+    assert.equal(f.clicks(),1);
+  });
+}

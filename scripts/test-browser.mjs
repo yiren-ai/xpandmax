@@ -1,5 +1,6 @@
 // Dedicated test Chromium. Never opens or reuses a personal browser profile.
 import { checkDirectLoads } from '../tests/browser/direct-load.mjs';
+import { checkLocalized } from '../tests/browser/localized.mjs';
 import { checkUnread } from '../tests/browser/unread.mjs';
 import { checkLegacyPicker } from '../tests/browser/legacy-special.mjs';
 import { checkWebLayouts } from '../tests/browser/x-web.mjs';
@@ -119,6 +120,7 @@ try {
       if (requestURL.protocol === 'chrome-extension:') return route.continue();
       unexpected.push(requestURL.origin + requestURL.pathname); return route.abort();
     });
+    await checkLocalized(context, check);
     await checkUnread(context, check);
     await checkDirectLoads(context, check);
     await checkLegacyPicker(context, check);

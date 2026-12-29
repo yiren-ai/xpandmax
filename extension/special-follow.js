@@ -1043,6 +1043,18 @@
     }
   }
 
+  // X measures the selected tab with an aria-hidden duplicate. Skip only
+  // hidden descendants, never deduplicate characters in the list name.
+  function tabName(tab) {
+    if (!tab.querySelector('[aria-hidden="true"]')) return tab.textContent.trim();
+    const text = document.createTreeWalker(tab, NodeFilter.SHOW_TEXT);
+    let label = '';
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (!node.parentElement.closest('[aria-hidden="true"]')) label += node.data;
+    }
+    return label.trim();
+  }
+
   function findPinnedTabOnHome() {
     const bound = getBoundList();
     if (!bound) return null;
@@ -1053,7 +1065,7 @@
     // 跳过索引 0/1（「为你推荐」「正在关注」），避免与同名系统标签混淆。
     // 倒序查找：置顶列表在系统主题 Tab 之后，避免命中同名主题标签。
     for (let index = tabs.length - 1; index >= 2; index--) {
-      if (tabs[index].textContent?.trim() === bound.name) return tabs[index];
+      if (tabName(tabs[index]) === bound.name) return tabs[index];
     }
     return null;
   }
@@ -1216,7 +1228,7 @@
   document.addEventListener('click', event => {
     if (!event.isTrusted) return;
     const homeLink = event.target instanceof Element
-      ? event.target.closest('[data-testid="AppTabBar_Home_Link"], header[role="banner"] a[href="/home"]')
+      ? event.target.closest('[data-testid="AppTabBar_Home_Link"], header[role="banner"] a[href="/home"], nav a[href="/home"], a[href="/home"][aria-label="X"]')
       : null;
     if (homeLink && isFeatureEnabled() && getBoundList()
         && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {

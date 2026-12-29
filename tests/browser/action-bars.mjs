@@ -9,6 +9,11 @@ export async function checkActionBars(context, check) {
     .web .actions{height:20px}
     .native{display:flex;flex:1 1 0%;height:36px;align-items:center}
     .web .native{min-width:0}.web .native:last-child{flex:0 0 auto}
+    /* X can switch to auto flex bases in very narrow layouts. */
+    @media(max-width:360px){
+      .web .native[data-engagement-action]{flex-basis:auto}
+      .web .native[data-engagement-action] button{width:78px}
+    }
     .native button{height:36px;width:36px}
     .head{display:flex;margin-bottom:16px}
     </style><nav><a href="/home"></a><a aria-label="Profile" href="/reader">Reader</a></nav>

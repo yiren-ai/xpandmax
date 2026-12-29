@@ -928,6 +928,10 @@
     /* Break before X's zero-min-width flex items, then shrink to fit. */
     flex: 0 1 calc(100% + 1px);
   }
+  /* Large interaction counts must not push the share controls to a third line. */
+  :is([role="group"], [data-xfc-bar]) > [data-engagement-action] {
+    flex-basis: 0% !important;
+  }
   :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-follow-slot] {
     position: absolute;
     inset-inline-end: 14px;

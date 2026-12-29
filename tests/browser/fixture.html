@@ -94,8 +94,8 @@ shareButton.onclick = () => {
   }
   document.body.append(menu);
 };
-document.querySelector('[data-testid="caret"]').onclick = () => {
-  const caret = document.querySelector('[data-testid="caret"]');
+document.querySelector('[data-testid="caret"]').onclick = event => {
+  const caret = event.currentTarget;
   const existing = document.querySelector('[role="menu"]');
   if (existing) { existing.remove(); caret.setAttribute('aria-expanded', 'false'); return; }
   caret.setAttribute('aria-expanded', 'true');
@@ -125,6 +125,7 @@ followedCaret.onclick = () => {
   followedCaret.setAttribute('aria-expanded', 'true');
   const menu = document.createElement('div');
   menu.setAttribute('role', 'menu');
+  const web = followedCaret.dataset.slot === 'xds-menu-trigger';
   const entries = [
     { text: window.__followedState ? '取消关注 @fixture_mutual' : '关注 @fixture_mutual', testid: null },
     { text: '从列表中添加/移除', testid: null, href: '/i/lists/add_member' },
@@ -132,10 +133,10 @@ followedCaret.onclick = () => {
     { text: '屏蔽 @fixture_mutual', testid: 'block' }
   ];
   for (const entry of entries) {
-    const item = document.createElement(entry.href ? 'a' : 'div');
+    const item = document.createElement(entry.href && !web ? 'a' : 'div');
     item.setAttribute('role', 'menuitem');
-    if (entry.href) item.setAttribute('href', entry.href);
-    if (entry.testid) item.setAttribute('data-testid', entry.testid);
+    if (entry.href && !web) item.setAttribute('href', entry.href);
+    if (entry.testid && !web) item.setAttribute('data-testid', entry.testid);
     item.textContent = entry.text;
     item.onclick = ev => {
       if (entry.href) ev.preventDefault();
@@ -154,7 +155,7 @@ followedCaret.onclick = () => {
         dialog.setAttribute('role', 'dialog');
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
-        closeBtn.setAttribute('data-testid', 'app-bar-close');
+        if (!web) closeBtn.setAttribute('data-testid', 'app-bar-close');
         closeBtn.onclick = () => dialog.remove();
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
@@ -165,7 +166,7 @@ followedCaret.onclick = () => {
         createLink.href = '/i/lists/create';
         createLink.textContent = '创建新列表';
         const cell = document.createElement('div');
-        cell.setAttribute('data-testid', 'listCell');
+        if (!web) cell.setAttribute('data-testid', 'listCell');
         cell.setAttribute('role', 'checkbox');
         cell.setAttribute('aria-checked', String(window.__specialMemberState));
         cell.innerHTML = '<div dir="ltr"><span>特别关注</span></div><a role="link" href="/fixture_me">@fixture_me</a>';
@@ -191,13 +192,13 @@ followedCaret.onclick = () => {
         document.body.append(dialog);
         fetch('/i/api/1.1/lists/memberships.json?user_id=104').then(() => {
           dialog.append(cell);
-          fetch('/i/api/graphql/fixture/ListOwnerships?variables=%7B%22isListMemberTargetUserId%22%3A%22104%22%7D');
+          fetch('/i/api/graphql/fixture/ListOwnerships?variables=%7B%22isListMemberTargetUserId%22%3A%22104%22%7D&fixtureMember=' + window.__specialMemberState);
         });
       } else if (entry.testid === 'block') {
         window.__blockMenuClicks++;
         const dialog = document.createElement('div');
         dialog.setAttribute('role', 'dialog');
-        dialog.setAttribute('data-testid', 'confirmationSheetDialog');
+        if (!web) dialog.setAttribute('data-testid', 'confirmationSheetDialog');
         const confirmBtn = document.createElement('button');
         confirmBtn.type = 'button';
         confirmBtn.setAttribute('data-testid', 'confirmationSheetConfirm');

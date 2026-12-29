@@ -426,3 +426,17 @@ button:focus-visible {
 }
 .mission a:hover,
 .lang-switch:hover { text-decoration: underline; }
+
+#page-reason { font-weight: 600; color: var(--text); }
+#refresh-tip[data-kind="access"], #refresh-tip[data-kind="structure"] {
+  background: light-dark(#fff3d4, #3c301e);
+}
+#open-access {
+  border: none; padding: 3px 7px; border-radius: 6px;
+  font: inherit; font-weight: 600; background: var(--ink); color: var(--ink-text); cursor: pointer;
+}
+#open-access:hover { opacity: .8; }
+#open-access:focus-visible { outline: 2px solid var(--rising); outline-offset: 2px; }
+.page-state { margin-inline-start: 7px; font: 500 11px/15px var(--font); color: var(--muted); }
+.page-state[data-state="ok"] { color: light-dark(#007654,#50d9a5); }
+.page-state[data-state="wait"] { color: light-dark(#995000,#ffc068); }

@@ -162,3 +162,27 @@ test('滚到评论区后长文被卸载再挂载，仍保持中文且不重复�
     assert.equal(calls.translate.length, translated);
   } finally { close(); }
 });
+
+test('新版长文只翻译标题和正文叶段落，跳过引用、媒体与代码，支持切回', async () => {
+  const { w, calls, $, close } = setup(`<article><div>
+    <h1 data-article-part="title">How I Built an AI Team</h1>
+    <div data-article-part="byline">A name</div>
+    <div data-article-part="body"><div data-article-body-html>
+      <p><span>A paragraph in the article.</span></p>
+      <blockquote><p>A quote from the article.</p></blockquote>
+      <figure><p>Caption only</p></figure><pre><code>sample code</code></pre>
+      <div data-slot="embedded-tweet-frame"><article><p>A different post</p></article></div>
+    </div></div></div></article>`);
+  try {
+    await tick();
+    assert.equal(calls.translate.length, 0);
+    $('h1 + [data-xfc-article-bar] button').click();
+    await tick(); await tick(); await tick();
+    assert.equal(shown(w, $('h1')), '译：How I Built an AI Team');
+    assert.equal(shown(w, $('blockquote p')), '译：A quote from the article.');
+    assert.equal(calls.translate.length, 3);
+    $('[data-xfc-article-toggle]').click();
+    await tick();
+    assert.equal($('[data-xfc-article-translated]'), null);
+  } finally { close(); }
+});

@@ -74,7 +74,8 @@ test('点 English 后记住选择；英文弹窗整页切换，动态文字和�
     assert.equal(w.xpandmaxI18n.lang, 'en');
     assert.equal($('lang-switch').textContent, '中文');
     assert.equal(w.document.documentElement.lang, 'en');
-    assert.match($('refresh-tip').textContent, /^If X .*new tab.*save.*draft.*refresh X\.$/);
+    assert.equal($('open-access').textContent, 'Open extension details');
+    assert.match(w.xpandmaxI18n.t('请打开 X。已在 X 时，先保存草稿再刷新。'), /save drafts and reload/);
     assert.deepEqual(leftoverChinese(w.document), []);
     assert.equal(w.document.querySelector('.tagline').textContent, 'Connect with a bigger world on X');
     assert.deepEqual([...w.document.querySelectorAll('.section-title')].map(node => node.textContent), ['More context', 'Less noise']);

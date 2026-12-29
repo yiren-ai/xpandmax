@@ -58,6 +58,7 @@ function setup(html, saved = { contentFilterEnabled: true }, url = 'https://x.co
   w.postMessage = data => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w }));
   const store = storage(saved);
   w.chrome = store.chrome;
+  w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
   w.eval(rulesScript);
   w.eval(filterScript);
   return { dom, w, store, main: w.document.querySelector('main') };
@@ -95,7 +96,6 @@ test('总开关关闭后已屏蔽的帖子重新显示，打开后恢复屏蔽',
   const { dom, w, store, main } = setup(cell(tweet('spam1', '1', '同城约炮私我')) + cell(tweet('normal', '2', '今天写了个插件')));
   const shown = node => w.getComputedStyle(node).display !== 'none';
   try {
-    w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
     await tick();
     const [a, b] = main.querySelectorAll('article');
     assert.deepEqual([a, b].map(blocked), [true, false]);
@@ -211,4 +211,32 @@ test('设置页：缺省显示默认词，保存时去重清洗，恢复默认�
     assert.equal(Object.hasOwn(store.data, 'contentFilterKeywords'), false);
     assert.match($('keywords').value, /^约炮/);
   } finally { dom.window.close(); }
+});
+
+test('新版正文过滤保留自己、已关注和白名单，引用卡片不影响原帖', async () => {
+  const row = (name, id, text) => `<article>
+    <div class="@container/post"><div id="r${id}-author"><a href="/${name}">${name}</a></div>
+    <a id="r${id}-time" href="/${name}/status/${id}">1h</a></div>
+    <span id="r${id}-text">${text}</span></article>`;
+  const quote = '<div role="link" data-slot="embedded-tweet-frame" data-href="/other/status/12">' + row('other', 12, '博彩') + '</div>';
+  const { w, main } = setup(row('me', 1, '博彩') + row('friend', 2, '博彩') + row('allowed', 3, '博彩') +
+    row('spam', 4, '博彩') + row('safe', 5, '正文').replace('</article>', quote + '</article>'),
+    { contentFilterEnabled: true, contentFilterAllowlist: ['allowed'] });
+  try {
+    const nav = w.document.querySelector('nav a');
+    nav.removeAttribute('data-testid');
+    nav.setAttribute('aria-label', 'Profile');
+    w.eval(fs.readFileSync('extension/content.js', 'utf8'));
+    counts(w, [{ handle: 'friend', following: true }]);
+    await tick();
+    const expected = [false, false, false, true, false, false];
+    assert.deepEqual([...main.querySelectorAll('article')].map(blocked), expected);
+    nav.setAttribute('aria-label', 'プロフィール');
+    nav.insertAdjacentHTML('beforebegin','<a href="/home">Home</a>');
+    await tick();
+    assert.deepEqual([...main.querySelectorAll('article')].map(blocked), expected);
+    nav.insertAdjacentHTML('afterend','<a href="/other">Other</a>');
+    await tick();
+    assert.equal(main.querySelectorAll('[data-xfc-filtered]').length, 0);
+  } finally { w.close(); }
 });

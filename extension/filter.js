@@ -54,10 +54,7 @@
     return output;
   }
 
-  function ownHandle() {
-    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href') || '';
-    return href.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
-  }
+  const ownHandle = globalThis.xpandmaxOwnHandle || globalThis.xpandmaxViewerHandle || (() => '');
 
   function pageContext() {
     const parts = location.pathname.split('/').filter(Boolean);
@@ -91,8 +88,10 @@
     if (enabled && powered() && compiled.length) {
       const own = ownHandle();
       const { exempt } = pageContext();
-      for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
-        const info = articleInfo(article);
+      for (const article of document.querySelectorAll('article')) {
+        const post = globalThis.xpandmaxWebPost?.(article);
+        if (post ? post.quote || !own : !article.matches('[data-testid="tweet"]')) continue;
+        const info = post ? { handle: post.handle, text: post.body?.textContent || '' } : articleInfo(article);
         if (!info.handle || info.handle === own || info.handle === exempt || allowlist.has(info.handle)) continue;
         const record = profile(info.handle);
         if (record.following === true) continue;
@@ -127,13 +126,15 @@
       profiles.delete(handle);
       profiles.set(handle, cached);
     }
-    while (profiles.size > 5000) profiles.delete(profiles.keys().next().value);
+    const working = globalThis.xpandmaxWorkingSet;
+    if (working) working.trim(profiles, working.users);
+    else while (profiles.size > 5000) profiles.delete(profiles.keys().next().value);
     if (updated) schedule();
   });
 
   const watching = () => (enabled && powered()) || Boolean(document.querySelector(`[${FILTERED}]`));
   const observer = new MutationObserver(() => { if (watching()) schedule(true); });
-  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'id', 'data-href'] });
   paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0 && watching()) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);

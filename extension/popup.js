@@ -40,18 +40,107 @@
     status.title = text;
   }
 
-  // 已打开的页面在安装后可能没有内容脚本，升级后也可能仍在用旧设置。
-  // 只询问当前标签页的顶层脚本，不读网址、不刷新页面。
+  const tip = $('refresh-tip');
+  const access = $('open-access');
+  const messages = {
+    access: ['XPand 无法自动访问 x.com。', '请允许访问 x.com，再刷新 X。'],
+    disconnected: ['当前页面没有回应。', '请打开 X。已在 X 时，先保存草稿再刷新。'],
+    structure: ['XPand 暂时认不出这些帖子。', '请更新插件，已是最新版请反馈。'],
+    waiting: ['帖子数据还没到。', '请稍等或下滑一屏，仍无数据时保存草稿再刷新。'],
+    empty: ['屏幕附近没有帖子。', '打开一条帖子即可查看。'],
+    unknown: ['暂时无法确认显示情况。', '请在有帖子的 X 页面重试。'],
+    unavailable: ['X 没有提供可用的浏览量。', '请查看其他帖子。'],
+    missingViews: ['部分帖子的总浏览量没有显示。', '请保存草稿后刷新 X，仍未显示请反馈。'],
+    expired: ['页面上的数据已过期。', '请先保存草稿，再刷新 X。'],
+    unread: ['页面或标签页上还有未读数字。', '请保存草稿后刷新 X，仍有数字请反馈。'],
+    accountData: ['X 暂未提供这些账号的粉丝数。', '可将鼠标移到账号名上查看。'],
+    loading: ['页面还在加载。', '请稍等片刻。']
+  };
+  const labels = { ok: '✓ 已显示', wait: '等数据', off: '已关闭', unknown: '待确认', on: '已开启', absent: '暂无数据', clear: '未见数字', visible: '仍有数字', expired: '已过期', partial: '缺总浏览量' };
+  const badges = new Map();
+  for (const id of ['show-author-profile', 'show-tweet-velocity', 'show-special-follow',
+    'show-not-interested', 'hide-notification-count', 'content-filter']) {
+    const badge = document.createElement('span');
+    badge.className = 'page-state';
+    $(id).closest('.row').querySelector('.name').append(badge);
+    badges.set(id, badge);
+  }
+
+  function displayHealth(data, problem) {
+    let reason = problem;
+    const list = data?.accounts && !data.posts;
+    const expiredAuthor = data?.expiredAuthors && $('show-author-profile').checked;
+    const missingViews = data?.missingViews && $('show-tweet-velocity').checked;
+    const expiredRate = data?.expiredRates && $('show-tweet-velocity').checked;
+    if (!reason) {
+      if (!list && (data.unreadable || data.posts > data.recognized * 2)) reason = 'structure';
+      else if (missingViews) reason = 'missingViews';
+      else if (expiredAuthor || expiredRate) reason = 'expired';
+      else if (data.visibleUnread && $('hide-notification-count').checked) reason = 'unread';
+      else if (list) reason = !data.accountCounts && $('show-author-profile').checked ? 'accountData' : '';
+      else if (!data.posts) reason = data.loading ? 'loading' : 'empty';
+    }
+    function display(count, available, unavailable = false) {
+      if (!data || !data.recognized) return 'unknown';
+      if (count) return 'ok';
+      if (available) return 'unknown';
+      return unavailable ? 'absent' : 'wait';
+    }
+    const states = {
+      'show-author-profile': expiredAuthor ? 'expired' : list ? (data.accountCounts ? 'ok' : 'absent') : display(data?.authors, data?.authorData),
+      'show-tweet-velocity': missingViews ? 'partial' : expiredRate ? 'expired' : list ? 'on' : display(data?.rates, data?.rateData, data?.unavailable),
+      'show-special-follow': data?.stars ? 'ok' : 'unknown',
+      'show-not-interested': data?.dismiss ? 'ok' : 'on',
+      'hide-notification-count': data?.visibleUnread === 0 ? 'clear' : data?.visibleUnread ? 'visible' : 'unknown', 'content-filter': 'on'
+    };
+    for (const [id, badge] of badges) {
+      const state = power.checked && $(id).checked ? states[id] : 'off';
+      if (badge.dataset.state !== state) {
+        badge.dataset.state = state;
+        badge.textContent = t(labels[state]);
+      }
+      if (!reason && state === 'wait') reason = 'waiting';
+      if (!reason && state === 'absent') reason = 'unavailable';
+    }
+    if (!reason && ['show-author-profile', 'show-tweet-velocity'].some(id => badges.get(id).dataset.state === 'unknown')) reason = 'unknown';
+    if (!power.checked) reason = 'off';
+    if (tip.dataset.kind === (reason || 'normal')) return;
+    tip.dataset.kind = reason || 'normal';
+    tip.hidden = !reason || reason === 'off';
+    access.hidden = reason !== 'access';
+    $('page-reason').textContent = messages[reason] ? t(messages[reason][0]) : '';
+    $('page-next').textContent = messages[reason] ? t(messages[reason][1]) : '';
+  }
+
+  access.addEventListener('click', () => {
+    chrome.tabs.create({ url: 'chrome://extensions/?id=' + chrome.runtime.id });
+  });
+  // A tab with no listener could be an old X tab or another website. Never
+  // inspect its URL. Poll only while the popup document is alive.
+  let lastHealth, lastProblem = 'unknown', timer, closed = false;
   async function checkConnection() {
     if (!chrome.tabs?.query || !chrome.tabs.sendMessage) return;
+    let result;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!Number.isInteger(tab?.id)) return;
-      if (await chrome.tabs.sendMessage(tab.id, { type: 'xpandmax:settings-ping' }, { frameId: 0 }) === true) return;
-    } catch { /* 未注入、旧标签页和非 X 页面都可能没有接收方。 */ }
-    $('refresh-tip').hidden = false;
+      if (Number.isInteger(tab?.id)) result = await chrome.tabs.sendMessage(tab.id, { type: 'xpandmax:settings-ping' }, { frameId: 0 });
+    } catch { /* No listener. */ }
+    let problem = result === true ? 'unknown' : '';
+    if (!result) {
+      problem = 'disconnected';
+      try {
+        const { origins } = await chrome.permissions.getAll();
+        if (Array.isArray(origins) && !origins.some(pattern =>
+          ['https://x.com/*', '*://x.com/*', 'https://*/*', '*://*/*', '<all_urls>'].includes(pattern))) problem = 'access';
+      } catch { /* A missing permission reading cannot establish a cause. */ }
+    }
+    if (closed) return;
+    lastHealth = result && result !== true ? result : null;
+    lastProblem = problem;
+    displayHealth(lastHealth, problem);
+    timer = setTimeout(checkConnection, 1000);
   }
-  checkConnection();
+  window.addEventListener('pagehide', () => { closed = true; clearTimeout(timer); }, { once: true });
 
   function syncPower() {
     const on = power.checked;
@@ -240,6 +329,7 @@
       if (toggle === power) syncPower();
       toggle.addEventListener('change', () => {
         const next = toggle.checked;
+        displayHealth(lastHealth, lastProblem);
         toggle.disabled = true;
         if (toggle === power) syncPower();
         chrome.storage.local.set({ [key]: next }, () => {
@@ -252,10 +342,12 @@
           }
           toggle.disabled = false;
           if (toggle === power) syncPower();
+          displayHealth(lastHealth, lastProblem);
         });
       });
     }
     say('');
+    checkConnection();
   });
 
   const langSwitch = $('lang-switch');

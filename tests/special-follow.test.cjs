@@ -798,3 +798,250 @@ test('首页将特别关注 Tab 排到「正在关注」左侧（通过外层 fl
     dom.window.close();
   }
 });
+
+async function webList(t, { profile = false, label = 'Add/remove from Lists', role = 'dialog',
+  legacyLink = false, mode = 'save', ack = true, lazy = false } = {}) {
+  const more = '<button id="more" data-slot="xds-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="More">…</button>';
+  const html = '<nav><a href="/me" aria-label="Profile">Me</a></nav><main>' + (profile
+    ? '<div><div>' + more + '</div><div><h1>Alice</h1><span dir="ltr">@alice</span><div><a href="/alice/followers">Followers</a></div></div></div><article>' + more.replace('more','decoy') + '</article>'
+    : '<article><div class="@container/post"><div id="r-author"><a href="/alice">Alice</a></div><a id="r-time" href="/alice/status/33">1h</a>' + more + '</div></article>') + '</main>';
+  const { w, sendLists } = setupPage({ html, url: profile ? 'https://x.com/alice' : 'https://x.com/home' });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  const nativeTimeout = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => nativeTimeout(fn, [2500, 8000].includes(delay) ? 300 : delay, ...args);
+  api.bindList({ id: '222', name: 'VIP', mode: 'Private' });
+  const doc = w.document;
+  const counts = { open: 0, check: 0, save: 0, unsafe: 0 };
+  const trigger = doc.querySelector('#more');
+  trigger.onclick = () => {
+    if (trigger.ariaExpanded === 'true') {
+      trigger.ariaExpanded = 'false';
+      doc.querySelector('[role="menu"]')?.remove();
+      return;
+    }
+    trigger.ariaExpanded = 'true';
+    const menu = doc.createElement('div');
+    menu.role = 'menu';
+    menu.innerHTML = '<div role="menuitem">Add/remove from Highlights</div>';
+    menu.firstChild.onclick = () => counts.unsafe++;
+    doc.body.append(menu);
+    function populate() {
+      const item = doc.createElement(legacyLink ? 'a' : 'div');
+      if (legacyLink) item.href = '/i/lists/add_member';
+      item.role = 'menuitem';
+      item.textContent = label;
+      menu.append(item);
+      item.onclick = event => {
+        event.preventDefault();
+        counts.open++;
+        trigger.ariaExpanded = 'false';
+        menu.setAttribute('data-ending-style', '');
+        w.setTimeout(() => menu.remove(), 35);
+        if (mode === 'page') {
+          w.history.pushState(null, '', '/i/lists/add_member?user_id=555');
+          doc.querySelector('main').innerHTML = '<button aria-pressed="false">Add</button>';
+          return;
+        }
+        const dialog = doc.createElement('div');
+        dialog.role = role;
+        doc.body.append(dialog);
+        if (mode === 'immediate') {
+          dialog.innerHTML = '<span>VIP</span><button aria-pressed="false">Add</button>';
+          dialog.querySelector('button').onclick = () => counts.unsafe++;
+          return;
+        }
+        const cell = doc.createElement('div');
+        cell.role = 'checkbox';
+        cell.ariaChecked = mode === 'mixed' ? 'mixed' : String(mode === 'unsaved');
+        cell.textContent = 'VIP';
+        if (mode === 'wrong-list') cell.innerHTML = '<a href="/i/lists/999">VIP</a>';
+        const save = doc.createElement('button');
+        save.textContent = mode === 'unknown' ? 'Delete' : 'Save';
+        save.disabled = true;
+        cell.onclick = () => {
+          counts.check++;
+          cell.ariaChecked = String(cell.ariaChecked !== 'true');
+          save.disabled = mode === 'stuck' || cell.ariaChecked === 'false';
+        };
+        save.onclick = () => {
+          counts.save++;
+          if (ack) sendLists({ kind: 'member-mutation', action: 'add', listId: '222', userId: ack === 'wrong' ? '999' : '555', ok: true });
+          dialog.remove();
+        };
+        dialog.append(cell, save);
+        if (mode === 'duplicate') dialog.append(cell.cloneNode(true));
+        sendLists({ kind: 'memberships', targetUserId: '555', lists: [] });
+        sendLists({ kind: 'ownerships', targetUserId: '555', lists: [{ id: '222', name: 'VIP', mode: 'Private', isMember: false }] });
+      };
+    }
+    if (lazy) w.setTimeout(populate, 35); else populate();
+  };
+  await tick(45);
+  const context = profile ? 'profile' : 'tweet';
+  const button = doc.querySelector('[data-xfc-special-follow][data-xfc-context="' + context + '"]');
+  assert.ok(button, 'star on ' + context);
+  await api.toggle({ button, article: profile ? null : doc.querySelector('article'), handle: 'alice', context });
+  assert.equal(counts.unsafe, 0);
+  assert.equal(doc.documentElement.hasAttribute('data-xfc-list-menu'), false);
+  return { doc, counts, member: api.isMember('alice'), state: api.state('alice')?.status, sendLists, api };
+}
+
+for (const profile of [false, true]) test('linkless list entry, delayed menu and explicit matching result on ' + (profile ? 'profile' : 'post'), async t => {
+  const result = await webList(t, { profile, role: profile ? 'alertdialog' : 'dialog', label: profile ? '从列表中添加/移除' : 'Add/remove from Lists', lazy: true });
+  assert.equal(result.counts.save, 1);
+  assert.equal(result.member, true);
+});
+
+for (const mode of ['immediate', 'page', 'unknown', 'mixed', 'duplicate', 'wrong-list', 'unsaved']) test('leave native list UI untouched for ' + mode, async t => {
+  const r = await webList(t, { mode, legacyLink: mode === 'unknown' || mode === 'mixed' });
+  assert.equal(r.counts.open, 1);
+  assert.equal(r.counts.check, 0);
+  assert.equal(r.counts.save, 0);
+  assert.equal(r.member, false);
+  assert.ok(r.doc.querySelector('[role="dialog"], main button[aria-pressed="false"]'));
+  assert.match(r.doc.querySelector('[data-xfc-special-toast]').textContent, /手动/);
+});
+for (const ack of [false, 'wrong']) test('closing a picker cannot confirm a save, result ' + ack, async t => {
+  const r = await webList(t, { legacyLink: true, ack });
+  assert.equal(r.counts.save, 1);
+  assert.equal(r.member, false);
+  assert.notEqual(r.state, 'done');
+});
+test('failed save enablement leaves no unsaved tick', async t => {
+  const r = await webList(t, { mode: 'stuck', legacyLink: true });
+  assert.equal(r.counts.save, 0);
+  assert.equal(r.doc.querySelector('[role="checkbox"]').ariaChecked, 'false');
+  assert.equal(r.member, false);
+});
+
+test('manual picker sync requires the bound list, matching user and a successful receipt', async t => {
+  const { api, counts, sendLists, doc } = await webList(t, { mode: 'immediate' });
+  const event = { kind: 'member-mutation', action: 'add', listId: '222', userId: '555', ok: true };
+  sendLists(event);
+  assert.equal(api.isMember('alice'), false, 'no picker user yet');
+  sendLists({ kind: 'ownerships', targetUserId: '555', lists: [{ id: '222', name: 'VIP', mode: 'Private', isMember: false }] });
+  for (const patch of [{ ok: false }, { listId: '999' }, { userId: '999' }, { userId: '' }, { action: 'unknown' }]) {
+    sendLists({ ...event, ...patch });
+    assert.equal(api.isMember('alice'), false);
+  }
+  sendLists(event);
+  assert.equal(api.isMember('alice'), true);
+  sendLists({ ...event, action: 'remove', ok: false });
+  assert.equal(api.isMember('alice'), true);
+  sendLists({ ...event, action: 'remove' });
+  assert.equal(api.isMember('alice'), false);
+  assert.match(doc.querySelector('[data-xfc-special-toast]').textContent, /移出/);
+  assert.equal(counts.unsafe, 0);
+});
+
+test('manual full-page list actions sync only the target from the X list route', async t => {
+  const { api, sendLists } = await webList(t, { mode: 'page' });
+  const ack = { kind: 'member-mutation', action: 'add', listId: '222', ok: true };
+  sendLists({ ...ack, userId: '777' });
+  assert.equal(api.isMember('alice'), false);
+  sendLists({ ...ack, userId: '555' });
+  assert.equal(api.isMember('alice'), true);
+});
+
+for (const label of ['從列表加入/移除','リストから追加/削除','리스트에서 추가/제거하기','Agregar a/eliminar de Listas',
+  'Ajouter aux/retirer des listes','Einfügen in/Entfernen aus Listen','Aggiungi alle liste o rimuovi','Adicionar/remover das Listas']) {
+  test('localized list action: '+label, async t=>{
+    const result=await webList(t,{label,mode:'page'});
+    assert.equal(result.counts.open,1);
+    assert.equal(result.counts.save,0);
+  });
+}
+
+const bottomNav='<nav><a href="/home"></a><a href="/explore"></a><a href="/notifications"></a><a href="/i/chat"></a></nav>';
+const avatar=name=>'<button><img alt="@'+name+'"></button>';
+const narrowRow='<article><div class="@container/post"><div id="p-author"><a href="/writer">Writer</a></div><a id="p-time" href="/writer/status/7">1h</a><button aria-label="More">...</button></div></article>';
+
+test('narrow account from header survives bottom bar removal, wide navigation takes precedence',async t=>{
+  const {w,sendCounts}=setupPage({html:bottomNav+'<main><header>'+avatar('owner')+'</header>'+narrowRow+'</main>'});
+  t.after(()=>w.close());const doc=w.document;
+  sendCounts([{handle:'writer',count:7,following:true}]);await tick(55);
+  const controls=()=>doc.querySelectorAll('[data-xfc-special-follow],[data-xfc-follow],[data-xfc-block]').length;
+  assert.equal(w.xpandmaxViewerHandle(),'owner');assert.equal(controls(),3);
+  doc.querySelector('nav').remove();doc.querySelector('header').remove();await tick(55);
+  assert.equal(w.xpandmaxViewerHandle(),'');assert.equal(w.xpandmaxOwnHandle(),'owner');assert.equal(controls(),3);
+  doc.body.insertAdjacentHTML('afterbegin','<nav><a href="/home"></a><a href="/writer"></a></nav>');
+  await tick(50);assert.equal(w.xpandmaxOwnHandle(),'writer');assert.equal(controls(),0);
+  doc.querySelector('nav').remove();
+  assert.equal(w.xpandmaxOwnHandle(),'');
+});
+
+test('saved viewer is the narrow binding fallback until navigation identifies the current account', t => {
+  const { w, stored } = setupPage({
+    html: bottomNav + '<main></main>',
+    saved: { specialFollowState: { lastViewerHandle: 'remembered', accounts: {} } }
+  });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  assert.equal(w.xpandmaxViewerHandle(), '');
+  assert.equal(w.xpandmaxOwnHandle(), 'remembered');
+  api.bindList({ id: '654', name: 'VIP', mode: 'Private' });
+  assert.equal(api.getBoundList()?.id, '654');
+  assert.equal(stored.specialFollowState.accounts.remembered.list.id, '654');
+  const nav=w.document.querySelector('nav');
+  nav.insertAdjacentHTML('beforeend','<a href="/one"></a><a href="/two"></a>');
+  assert.equal(w.xpandmaxOwnHandle(),'');
+  nav.innerHTML='<a href="/home" data-testid="AppTabBar_Home_Link"></a><a href="/notifications"></a>';
+  assert.equal(w.xpandmaxOwnHandle(),'');
+  nav.innerHTML = '<a href="/home"></a><a href="/current" aria-label="Profile"></a>';
+  api.bindList({ id: '655', name: 'New list', mode: 'Private' });
+  assert.equal(stored.specialFollowState.accounts.current.list.id, '655');
+  assert.equal(stored.specialFollowState.accounts.remembered.list.id, '654');
+});
+
+test('pinned lists received before navigation bind to the saved viewer and survive navigation mounting', async t => {
+  const { w, sendLists, stored } = setupPage({
+    html: '<main></main>',
+    saved: { specialFollowState: { lastViewerHandle: 'saved_owner', accounts: {} } }
+  });
+  t.after(() => w.close());
+  const api = w.xpandmaxSpecialFollow;
+  sendLists({ kind: 'pinned', lists: [{ id: '656', name: 'VIP', mode: 'Private', pinned: true }] });
+  await tick();
+  assert.equal(api.getBoundList()?.id, '656');
+  assert.equal(stored.specialFollowState.accounts.saved_owner.list.id, '656');
+  w.document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/home"></a><a href="/saved_owner"></a></nav>');
+  await tick();
+  assert.equal(api.getBoundList()?.id, '656');
+  assert.equal(api.getKnownLists().length, 1);
+  assert.equal(api.getKnownLists()[0].id, '656');
+});
+
+test('narrow avatar must identify one account outside other UI',t=>{
+  const {w}=setupPage({html:bottomNav+'<main><header>'+avatar('demo')+
+    ['nav','a','article','aside'].map(tag=>'<'+tag+'>'+avatar('other')+'</'+tag+'>').join('')+
+    '<div role="dialog">'+avatar('other')+'</div></header></main>'});
+  t.after(()=>w.close());
+  assert.equal(w.xpandmaxViewerHandle(),'demo');
+  w.document.querySelector('main header').insertAdjacentHTML('beforeend',avatar('second'));
+  assert.equal(w.xpandmaxViewerHandle(),'');
+  assert.equal(w.xpandmaxOwnHandle(),'');
+});
+
+test('tab-only viewer enables a narrow profile trigger but binding uses _default',async t=>{
+  const {w,stored}=setupPage({url:'https://x.com/writer',html:bottomNav+
+    '<main><section><div><button data-slot="xds-menu-trigger" aria-haspopup="menu">…</button></div>'+
+    '<div><h1>Writer</h1><span dir="ltr">@writer</span><div><a href="/writer/followers">Followers</a></div></div></section></main>'});
+  t.after(()=>w.close());
+  const api=w.xpandmaxSpecialFollow;
+  assert.equal(api.profileTrigger('writer'),null);
+  w.history.pushState({},'','/home');
+  w.document.querySelector('main').insertAdjacentHTML('afterbegin','<header>'+avatar('owner')+'</header>');
+  assert.equal(w.xpandmaxViewerHandle(),'owner');
+  w.document.querySelector('header').remove();
+  w.history.pushState({},'','/writer');
+  assert.equal(w.xpandmaxViewerHandle(),'');
+  assert.ok(api.profileTrigger('writer'));
+  assert.equal(w.xpandmaxOwnHandle(), 'owner');
+  assert.equal(api.lastViewer(), '');
+  api.bindList({id:'321',name:'VIP',mode:'Private'});
+  assert.equal(api.getBoundList()?.id, '321');
+  assert.equal(stored.specialFollowState.accounts._default.list.id, '321');
+  assert.equal(stored.specialFollowState.accounts.owner?.list ?? null, null);
+  assert.equal(stored.specialFollowState.lastViewerHandle, '');
+});

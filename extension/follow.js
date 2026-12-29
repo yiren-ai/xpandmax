@@ -10,8 +10,18 @@
   const blockStates = new Map();
   let active = false;
   let clearBlockMenuWatch = null;
-  const BLOCK_DIALOG_SELECTOR = '[data-testid="confirmationSheetDialog"], [data-testid="confirmationSheetConfirm"], [role="dialog"]';
-  const findBlockDialog = () => document.querySelector(BLOCK_DIALOG_SELECTOR);
+  const BLOCK_DIALOG_SELECTOR = '[data-testid="confirmationSheetDialog"], [data-testid="confirmationSheetConfirm"], [role="dialog"], [role="alertdialog"]';
+  const closing = '[data-closed], [data-ending-style], [aria-hidden="true"], [hidden]';
+  const findBlockDialog = () => [...document.querySelectorAll(BLOCK_DIALOG_SELECTOR)].find(n => !n.matches(closing));
+  const activeMenu = () => {
+    const menus = [...document.querySelectorAll('[role="menu"]')].filter(n => !n.matches(closing));
+    return menus.length === 1 ? menus[0] : null;
+  };
+  const menuItems = menu => [...menu.querySelectorAll('[role="menuitem"]')].filter(node =>
+    !node.disabled && !node.matches(closing) && node.getAttribute('aria-disabled') !== 'true'
+    && node.closest('[role="menu"]') === menu);
+  const menuBusy = () => document.documentElement.matches('[data-xfc-follow-menu], [data-xfc-list-menu], [data-xfc-block-menu]')
+    || findBlockDialog() || [...document.querySelectorAll('[role="menu"]')].some(n => !n.matches(closing));
 
   const UNBLOCK_PATTERNS = [
     /^取消屏蔽\s/, /^解除封[锁鎖]\s/, /^unblock\s/, /^desbloquear\s/,
@@ -23,7 +33,7 @@
     `关注 ${suffix}`, `關注 ${suffix}`, `跟隨 ${suffix}`, `追蹤 ${suffix}`, `follow ${suffix}`,
     `${suffix}さんをフォロー`, `${suffix}をフォロー`,
     `${suffix} 님 팔로우하기`, `${suffix} 님 팔로우`,
-    `seguir a ${suffix}`, `suivre ${suffix}`, `${suffix} folgen`, `segui ${suffix}`
+    `seguir a ${suffix}`, `seguir ${suffix}`, `suivre ${suffix}`, `${suffix} folgen`, `segui ${suffix}`
   ];
   const unfollowLabels = suffix => [
     `取消关注 ${suffix}`, `取消關注 ${suffix}`, `取消跟隨 ${suffix}`, `取消追蹤 ${suffix}`, `unfollow ${suffix}`,
@@ -36,10 +46,21 @@
     `屏蔽 ${suffix}`, `封鎖 ${suffix}`, `封锁 ${suffix}`, `block ${suffix}`,
     `${suffix}さんをブロック`, `${suffix}をブロック`,
     `${suffix} 님 차단하기`, `${suffix} 님 차단`,
-    `bloquear a ${suffix}`, `bloquer ${suffix}`, `${suffix} blockieren`, `blocca ${suffix}`
+    `bloquear a ${suffix}`, `bloquear ${suffix}`, `bloquer ${suffix}`, `${suffix} blockieren`, `blocca ${suffix}`
   ];
   const isUnblockText = text => UNBLOCK_PATTERNS.some(pattern => pattern.test(text));
   const containsHandle = (text, handle) => new RegExp(`@${handle}(?![a-z0-9_])`, 'i').test(text);
+
+  function readyMenu(menu, caret, suffix, block = false) {
+    if (!menu) return false;
+    if (!caret.matches('[data-slot="xds-menu-trigger"]')) return true;
+    // New menus can mount a placeholder before the author actions arrive.
+    const labels = block ? blockLabels(suffix) : [...followLabels(suffix), ...unfollowLabels(suffix)];
+    return menuItems(menu).some(node => {
+      const text = textOf(node);
+      return labels.includes(text) || (block && isUnblockText(text) && containsHandle(text, suffix.slice(1)));
+    });
+  }
 
   function update(handle, status, message = '') {
     states.delete(handle);
@@ -66,6 +87,8 @@
   }
 
   function primaryCaret(article) {
+    const post = globalThis.xpandmaxWebPost?.(article);
+    if (post) return post.caret;
     if (!article) return null;
     return [...article.querySelectorAll('[data-testid="caret"]')].find(node => {
       if (owningTweetArticle(node) !== article) return false;
@@ -106,7 +129,7 @@
         } catch (error) { cleanup(); reject(error); }
       };
       observer = new MutationObserver(inspect);
-      observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-testid', 'href', 'role', 'aria-expanded'] });
+      observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-testid', 'href', 'role', 'aria-expanded', 'data-closed', 'data-ending-style', 'aria-disabled'] });
       window.addEventListener(eventName, inspect);
       signal.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => { cleanup(); reject(new Error(timeoutMessage)); }, timeout);
@@ -138,7 +161,7 @@
 
     const closeRestoredMenu = () => {
       if (finished) return;
-      const menu = document.querySelector('[role="menu"]');
+      const menu = activeMenu();
       const expanded = Boolean(caret?.isConnected && caret.getAttribute('aria-expanded') === 'true');
       if (!menu && !expanded) {
         cleanup();
@@ -147,7 +170,7 @@
       if (!closeSent && menu && expanded) {
         closeSent = true;
         caret.click();
-        if (!document.querySelector('[role="menu"]') && caret.getAttribute('aria-expanded') !== 'true') {
+        if (!activeMenu() && caret.getAttribute('aria-expanded') !== 'true') {
           cleanup();
           return;
         }
@@ -179,6 +202,9 @@
   }
 
   function resolveContext({ button, details, handle }) {
+    const post = globalThis.xpandmaxWebPost?.(owningTweetArticle(button));
+    if (post) return post.caret && post.handle === handle
+      ? { article: owningTweetArticle(button), header: post.header, caret: post.caret } : null;
     const header = details?.closest('[data-testid="User-Name"], [data-testid="UserName"]')
       || details?.closest('[data-xfc-inline-host]')?.querySelector('[data-testid="User-Name"], [data-testid="UserName"]')
       || owningTweetArticle(button)?.querySelector('[data-testid="User-Name"], [data-testid="UserName"]');
@@ -197,7 +223,7 @@
     const original = getProfile(handle);
     if (!context || original.following !== false || original.followRequestSent || original.followBlocked) return;
     const { header, article, caret } = context;
-    if (document.documentElement.hasAttribute('data-xfc-follow-menu') || document.querySelector('[role="menu"], [role="dialog"]')) {
+    if (menuBusy()) {
       update(handle, 'error', tr('请先关闭打开的菜单或弹窗，再点击关注'));
       return;
     }
@@ -219,14 +245,15 @@
       // 复用 X 原生菜单的关注动作，不保存登录信息，不自己构造写入请求。
       document.documentElement.setAttribute('data-xfc-follow-menu', '');
       caret.click();
-      ownedMenu = await waitFor(() => {
+      const suffix = `@${handle}`;
+      await waitFor(() => {
         stillSameAuthor();
         if (caret.getAttribute('aria-expanded') !== 'true') return false;
-        return document.querySelector('[role="menu"]');
+        ownedMenu = activeMenu();
+        return readyMenu(ownedMenu, caret, suffix);
       }, 2000, aborter.signal, 'xpandmax:profiles');
       stillSameAuthor();
-      const suffix = `@${handle}`;
-      const items = [...ownedMenu.querySelectorAll('[role="menuitem"]')];
+      const items = menuItems(ownedMenu);
       const match = items.find(node => followLabels(suffix).includes(textOf(node)));
       if (!match) {
         const already = items.some(node => unfollowLabels(suffix).includes(textOf(node)));
@@ -234,7 +261,7 @@
         throw new Error(tr('X 当前没有提供关注入口，请打开作者主页查看'));
       }
       match.click();
-      if (caret.getAttribute('aria-expanded') === 'true' && ownedMenu.isConnected) caret.click();
+      if (!caret.matches('[data-slot="xds-menu-trigger"]') && caret.getAttribute('aria-expanded') === 'true' && ownedMenu.isConnected) caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       const result = await waitFor(() => {
         stillSameAuthor();
@@ -246,7 +273,7 @@
       update(handle, 'error', error.message);
     } finally {
       aborter.abort();
-      if (ownedMenu?.isConnected && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
+      if (ownedMenu?.isConnected && !ownedMenu.matches(closing) && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       window.removeEventListener('pagehide', cancelOnLeave);
       active = false;
@@ -260,7 +287,7 @@
     const original = getProfile(handle);
     if (!context || original.following !== true || original.followBlocked) return;
     const { header, article, caret } = context;
-    if (document.documentElement.hasAttribute('data-xfc-follow-menu') || document.querySelector('[role="menu"], [role="dialog"]')) {
+    if (menuBusy()) {
       update(handle, 'unfollow-error', tr('请先关闭打开的菜单或弹窗，再点击取关'));
       return;
     }
@@ -282,14 +309,15 @@
       // 复用 X 原生菜单的取消关注动作，不保存登录信息，不自己构造写入请求。
       document.documentElement.setAttribute('data-xfc-follow-menu', '');
       caret.click();
-      ownedMenu = await waitFor(() => {
+      const suffix = `@${handle}`;
+      await waitFor(() => {
         stillSameAuthor();
         if (caret.getAttribute('aria-expanded') !== 'true') return false;
-        return document.querySelector('[role="menu"]');
+        ownedMenu = activeMenu();
+        return readyMenu(ownedMenu, caret, suffix);
       }, 2000, aborter.signal, 'xpandmax:profiles', tr('未确认取消关注结果，请稍后重试'));
       stillSameAuthor();
-      const suffix = `@${handle}`;
-      const items = [...ownedMenu.querySelectorAll('[role="menuitem"]')];
+      const items = menuItems(ownedMenu);
       const match = items.find(node => unfollowLabels(suffix).includes(textOf(node)));
       if (!match) {
         const already = items.some(node => followLabels(suffix).includes(textOf(node)));
@@ -297,7 +325,7 @@
         throw new Error(tr('X 当前没有提供取消关注入口，请打开作者主页查看'));
       }
       match.click();
-      if (caret.getAttribute('aria-expanded') === 'true' && ownedMenu.isConnected) caret.click();
+      if (!caret.matches('[data-slot="xds-menu-trigger"]') && caret.getAttribute('aria-expanded') === 'true' && ownedMenu.isConnected) caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       await waitFor(() => {
         return getProfile(handle).following === false;
@@ -307,7 +335,7 @@
       update(handle, 'unfollow-error', error.message);
     } finally {
       aborter.abort();
-      if (ownedMenu?.isConnected && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
+      if (ownedMenu?.isConnected && !ownedMenu.matches(closing) && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       window.removeEventListener('pagehide', cancelOnLeave);
       active = false;
@@ -321,7 +349,7 @@
     const original = getProfile(handle);
     if (!context || original.following !== true || original.followBlocked) return;
     const { header, article, caret } = context;
-    if (document.documentElement.hasAttribute('data-xfc-follow-menu') || document.querySelector('[role="menu"], [role="dialog"], [data-testid="confirmationSheetDialog"]')) {
+    if (menuBusy()) {
       updateBlock(handle, 'error', tr('请先关闭打开的菜单或弹窗，再点击屏蔽'));
       return;
     }
@@ -344,14 +372,15 @@
       // 复用 X 原生屏蔽入口并交由 X 原生确认弹窗执行，绝不跳过确认。
       document.documentElement.setAttribute('data-xfc-follow-menu', '');
       caret.click();
-      ownedMenu = await waitFor(() => {
+      const suffix = `@${handle}`;
+      await waitFor(() => {
         stillSameAuthor();
         if (caret.getAttribute('aria-expanded') !== 'true') return false;
-        return document.querySelector('[role="menu"]');
+        ownedMenu = activeMenu();
+        return readyMenu(ownedMenu, caret, suffix, true);
       }, 2000, aborter.signal, 'xpandmax:profiles', tr('未打开屏蔽确认弹窗，请稍后重试'));
       stillSameAuthor();
-      const suffix = `@${handle}`;
-      const items = [...ownedMenu.querySelectorAll('[role="menuitem"]')];
+      const items = menuItems(ownedMenu);
       const alreadyUnblock = items.find(node => {
         const text = textOf(node);
         return containsHandle(text, handle) && isUnblockText(text);
@@ -373,12 +402,11 @@
       await waitFor(() => {
         return Boolean(
           findBlockDialog()
-          || (!ownedMenu.isConnected && caret.getAttribute('aria-expanded') !== 'true')
           || getProfile(handle).followBlocked === true
         );
       }, 3000, aborter.signal, 'xpandmax:profiles', tr('未打开屏蔽确认弹窗，请稍后重试'));
       const dialog = findBlockDialog();
-      if (dialog && (caret.getAttribute('aria-expanded') === 'true' || ownedMenu.isConnected || document.querySelector('[role="menu"]'))) {
+      if (dialog && (caret.getAttribute('aria-expanded') === 'true' || activeMenu())) {
         watchBlockDialogMenu({ caret, dialog });
       }
       document.documentElement.removeAttribute('data-xfc-follow-menu');
@@ -389,7 +417,7 @@
       updateBlock(handle, 'error', error.message);
     } finally {
       aborter.abort();
-      if (!blockHandled && ownedMenu?.isConnected && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
+      if (!blockHandled && ownedMenu?.isConnected && !ownedMenu.matches(closing) && caret?.isConnected && caret.getAttribute('aria-expanded') === 'true') caret.click();
       document.documentElement.removeAttribute('data-xfc-follow-menu');
       window.removeEventListener('pagehide', cancelOnLeave);
       active = false;

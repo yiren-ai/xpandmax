@@ -23,6 +23,7 @@ function setup(options = {}) {
   const close = w.close.bind(w);
   w.close = () => { observers.forEach(observer => observer.disconnect()); close(); };
   w.postMessage = data => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w }));
+  w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
   w.eval(follow);
   w.eval(content);
   const send = users => w.postMessage({ channel: 'x-follower-count-v1', type: 'counts', users });
@@ -336,6 +337,7 @@ test('文章内页嵌套在 twitterArticleReadView 的顶部操作栏与底部�
   };
   try {
     win.postMessage = data => win.dispatchEvent(new win.MessageEvent('message', { data, origin: win.location.origin, source: win }));
+    win.eval(fs.readFileSync('extension/settings.js', 'utf8'));
     win.eval(follow);
     win.eval(content);
     const send = users => win.postMessage({ channel: 'x-follower-count-v1', type: 'counts', users });
@@ -763,4 +765,80 @@ test('取消屏蔽后自动关闭 X 重新挂回的原生菜单，Esc 或确认�
     assert.equal(fEsc.w.document.querySelector('[role="menu"]'), null);
     assert.equal(fEsc.w.document.documentElement.hasAttribute('data-xfc-block-menu'), false);
   } finally { fEsc.dom.window.close(); }
+});
+
+test('do not open a native action over an existing alertdialog', async () => {
+  const f = setup();
+  try {
+    await f.ready();
+    f.w.document.body.insertAdjacentHTML('beforeend', '<div role="alertdialog"></div>');
+    f.nativeMenu('Follow @Alice', () => { f.state.following = true; });
+    await f.start();
+    assert.equal(f.clicks(), 0);
+  } finally { f.w.close(); }
+});
+
+for (const [action, label] of [['start', 'Follow @Alice'], ['unfollow', 'Unfollow @Alice'], ['block', 'Block @Alice']]) {
+  test('web lazy menu waits for ' + label + ' and skips the exiting menu', async () => {
+    const f = setup();
+    const doc = f.w.document;
+    try {
+      f.state.following = action !== 'start';
+      await f.ready(f.state);
+      f.caret.dataset.slot = 'xds-menu-trigger';
+      let calls = 0;
+      const decoy = doc.createElement('div');
+      decoy.role = 'menu';
+      decoy.setAttribute('data-ending-style', '');
+      decoy.innerHTML = '<div role="menuitem">' + label + '</div>';
+      decoy.firstChild.onclick = () => { calls += 100; };
+      doc.body.append(decoy);
+      f.caret.onclick = () => {
+        f.caret.ariaExpanded = 'true';
+        const menu = doc.createElement('div');
+        menu.role = 'menu';
+        doc.body.append(menu);
+        f.w.setTimeout(() => {
+          menu.innerHTML = '<div role="menuitem">' + label + '</div>';
+          menu.firstChild.onclick = () => {
+            calls++;
+            f.caret.ariaExpanded = 'false';
+            menu.setAttribute('data-closed', '');
+            menu.setAttribute('data-ending-style', '');
+            if (action === 'block') {
+              f.w.setTimeout(() => {
+                const dialog = doc.createElement('div');
+                dialog.role = 'alertdialog';
+                dialog.innerHTML = '<button>Block</button>';
+                dialog.firstChild.onclick = () => { calls += 100; };
+                doc.body.append(dialog);
+              }, 35);
+            } else f.state.following = action === 'start';
+          };
+        }, 30);
+      };
+      await f.w.xpandmaxFollow[action]({
+        button: f.article.querySelector(action === 'block' ? '[data-xfc-block]' : '[data-xfc-follow]'),
+        details: f.article.querySelector('[data-xfc-inline-profile]'), handle: 'alice', getProfile: () => f.state
+      });
+      assert.equal(calls, 1);
+      if (action === 'block') assert.ok(doc.querySelector('[role="alertdialog"]'));
+      else assert.equal(f.w.xpandmaxFollow.state('alice').status, action === 'start' ? 'success' : 'unfollowed');
+      assert.ok(!doc.documentElement.hasAttribute('data-xfc-follow-menu'));
+    } finally { f.w.close(); }
+  });
+}
+
+for(const block of [false,true])test('Portuguese action for the matching account: '+(block?'block':'follow'),async t=>{
+  const f=setup();t.after(()=>f.w.close());
+  f.state.following=block;
+  await f.ready({following:block});
+  f.nativeMenu(block?'Bloquear @Alice':'Seguir @Alice',()=>{
+    if(block)f.w.document.body.insertAdjacentHTML('beforeend','<div role="alertdialog">Confirm</div>');
+    else f.state.following=true;
+  });
+  if(block)await f.w.xpandmaxFollow.block({button:f.article.querySelector('[data-xfc-block]'),
+    details:f.article.querySelector('[data-xfc-inline-profile]'),handle:'alice',getProfile:()=>f.state});
+  else await f.start();
+  assert.equal(f.clicks(),1);
 });

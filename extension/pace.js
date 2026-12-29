@@ -3,6 +3,31 @@
   // 别的脚本反复撤销或改写插件节点时（同时装了旧版、翻译类扩展等），每次渲染都要重做一遍，
   // 双方会逐帧互相覆盖直到页面卡死。短时间内连续多次渲染都真的改了页面，就降为低频渲染，
   // 对方停手后的第一次无改动渲染会恢复正常节奏。
+  // Keep a bounded working set on pages that append hundreds of articles.
+  // Small timelines (including virtual lists) need no layout reads here.
+  globalThis.xpandmaxWindow = () => {
+    const rows = document.querySelectorAll('article');
+    if (rows.length <= 48) return null;
+    const near = new Set();
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom >= -innerHeight && rect.top <= 2 * innerHeight) near.add(row);
+      if (near.size >= 48) break;
+    }
+    return near;
+  };
+
+  // Only identifiers already used by the renderer. Never retain DOM nodes.
+  const users = new Set(), posts = new Set();
+  globalThis.xpandmaxWorkingSet = { users, posts, trim(map, protectedKeys, limit = 5000) {
+    if (map.size <= limit) return;
+    for (const key of map.keys()) {
+      if (!protectedKeys.has(key)) map.delete(key);
+      if (map.size <= limit) break;
+    }
+    while (map.size > limit) map.delete(map.keys().next().value);
+  } };
+
   const BURST = 40;
   const WINDOW_MS = 3000;
   const INPUT_MS = 1000;

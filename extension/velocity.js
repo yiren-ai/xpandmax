@@ -21,6 +21,8 @@
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
   const changed = new Set();
   const tweets = new Map();
+  // Keep only identifiers still in the previous render, never expired metrics.
+  const expired = new Set();
   const followersByHandle = new Map();
   let scheduled = false;
   let paced = null;
@@ -190,6 +192,16 @@
     const timestamp = Date.parse(author.querySelector('time')?.getAttribute('datetime'));
     if (record && timestamp === record.createdAt) return quotedId;
   }
+  // Called only by the active popup. Never expose a post identifier.
+  globalThis.xpandmaxMetricState = (header, fallback) => {
+    const id = tweetId(header, fallback);
+    const record = tweets.get(id);
+    if (!id) return 'unknown';
+    if (!record) return expired.has(id) ? 'expired' : 'waiting';
+    if (Date.now() - record.observedAt >= TTL) return 'expired';
+    return record.valid ? 'ready' : 'unavailable';
+  };
+
   function findHandleRow(author) {
     if (getComputedStyle(author).flexDirection !== 'column') return null;
     const rows = [...author.children].filter(node =>
@@ -209,21 +221,39 @@
     while (walker.nextNode()) text += walker.currentNode.data;
     return text;
   }
-  function renderViews(author, record, theme, used, fallback) {
-    const article = author.closest('article');
-    if (!article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
-    // The detail page may show views next to the timestamp, outside the action bar.
-    if (article.querySelector(`a[href*="/status/${record.id}/analytics"]`)) return;
-    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"]')];
+  // Rendering and the on-demand popup check must agree about X's own
+  // counter, including the timestamp area outside the action bar.
+  function viewTargets(article, id, fallback) {
+    const targets = [];
+    if (fallback?.nativeViews || article.querySelector(`a[href*="/status/${id}/analytics"]`)) {
+      return { native: true, targets };
+    }
+    let native = false;
+    const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"], [data-engagement-action="like"] button')];
     if (!likes.length && fallback) {
       for (const button of article.querySelectorAll('[role="group"] button[aria-label]')) {
         if (/(?:^|。)(?:喜欢|取消喜欢)$|(?:^|\. )(?:Like|Unlike)$/i.test(button.getAttribute('aria-label'))) likes.push(button);
       }
     }
     for (const like of likes) {
-      const bar = like.parentElement.closest('[role="group"]');
-      if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))
-        || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"]')) continue;
+      const bar = globalThis.xpandmaxActionBar ? globalThis.xpandmaxActionBar(like) : like.parentElement.closest('[role="group"]');
+      if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))) continue;
+      if (bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"], [data-engagement-action="views"]')
+        || [...bar.querySelectorAll('[data-engagement-action="generic"] button[aria-label]')]
+          .some(node => /views?|查看|浏览|次观看/i.test(node.getAttribute('aria-label')) && /\d/.test(node.textContent))) {
+        native = true;
+      } else {
+        targets.push({ bar, like });
+      }
+    }
+    return { native, targets };
+  }
+  globalThis.xpandmaxHasNativeViews = (article, post) => viewTargets(article, post.id, post).native;
+
+  function renderViews(author, record, theme, used, fallback) {
+    const article = author.closest('article');
+    if (fallback?.quote || !article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
+    for (const {bar, like} of viewTargets(article, record.id, fallback).targets) {
       let anchor = like;
       while (anchor.parentElement !== bar) anchor = anchor.parentElement;
       // content.js owns the slot immediately after Like. Never compete for it.
@@ -247,7 +277,13 @@
   function render() {
     scheduled = false;
     const now = Date.now();
-    for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
+    const previous = globalThis.xpandmaxWorkingSet?.posts;
+    for (const id of expired) if (!previous?.has(id) || tweets.has(id)) expired.delete(id);
+    for (const [id, record] of tweets) {
+      if (now - record.observedAt < TTL) continue;
+      if (record.valid && previous?.has(id) && expired.size < 5000) expired.add(id);
+      tweets.delete(id);
+    }
     for (const [handle, entry] of followersByHandle) if (now - entry.at >= TTL) followersByHandle.delete(handle);
     const used = new Set();
     const usedSignals = new Set();
@@ -256,86 +292,96 @@
     const usedViews = new Set();
     const theme = pageTheme();
     const enabled = settings.showTweetVelocity && powered();
-    const inferred = enabled && globalThis.xpandmaxFallbackAuthors?.();
+    const scope = enabled && globalThis.xpandmaxWindow?.();
+    const inferred = enabled && globalThis.xpandmaxFallbackAuthors?.(scope);
+    const working = globalThis.xpandmaxWorkingSet;
+    working?.posts.clear();
     const authors = enabled ? [...document.querySelectorAll(AUTHOR)] : [];
     if (inferred) authors.push(...inferred.extra.keys());
     for (const author of authors) {
-      const fallback = inferred?.primary.get(author.closest('article'));
-      const id = tweetId(author, fallback);
-      const record = tweets.get(id);
-      if (!record || !record.valid) continue;
-      const handle = inferred?.extra.get(author);
-      if (handle && record.authorHandle && record.authorHandle !== handle) continue;
-      renderViews(author, record, theme, usedViews, fallback);
-      const followers = resolveFollowers(record, author, now);
-      const time = author.querySelector('time');
-      const timestamp = time?.closest('a') || time?.parentElement;
-      let placement = 'inline';
-      let mountParent = null;
-      let mountAfter = null;
-      if (timestamp) {
-        mountAfter = timestamp;
-      } else {
-        const handleRow = findHandleRow(author);
-        if (handleRow) {
-          placement = 'detail-inline';
-          mountParent = handleRow;
-          if (!handleRow.hasAttribute('data-xfc-velocity-row')) handleRow.setAttribute('data-xfc-velocity-row', '');
-          usedRows.add(handleRow);
+      try {
+        if (scope && !scope.has(author.closest('article'))) continue;
+        const fallback = inferred?.primary.get(author.closest('article'));
+        const id = tweetId(author, fallback);
+        if (id) working?.posts.add(id);
+        const record = tweets.get(id);
+        if (!record || !record.valid) continue;
+        const handle = inferred?.extra.get(author);
+        if (handle && record.authorHandle && record.authorHandle !== handle) continue;
+        renderViews(author, record, theme, usedViews, fallback);
+        const followers = resolveFollowers(record, author, now);
+        const time = author.querySelector('time');
+        const webTime = fallback?.link && fallback.row.contains(fallback.link) ? fallback.link : null;
+        const timestamp = webTime || time?.closest('a') || time?.parentElement;
+        let placement = 'inline';
+        let mountParent = null;
+        let mountAfter = null;
+        if (timestamp) {
+          mountAfter = timestamp;
         } else {
-          placement = getComputedStyle(author).flexDirection === 'column' ? 'stacked' : 'inline';
-          mountParent = author;
+          const handleRow = findHandleRow(author);
+          if (handleRow) {
+            placement = 'detail-inline';
+            mountParent = handleRow;
+            if (!handleRow.hasAttribute('data-xfc-velocity-row')) handleRow.setAttribute('data-xfc-velocity-row', '');
+            usedRows.add(handleRow);
+          } else {
+            placement = getComputedStyle(author).flexDirection === 'column' ? 'stacked' : 'inline';
+            mountParent = author;
+          }
         }
-      }
-      let group = [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
-        handle ? !node.closest(AUTHOR) : node.closest(AUTHOR) === author);
-      if (!group) {
-        group = document.createElement('span');
-        group.setAttribute('data-xfc-velocity-group', '');
-      }
-      if (group.dataset.xfcPlacement !== placement) group.dataset.xfcPlacement = placement;
-      if (mountAfter) {
-        if (group.previousElementSibling !== mountAfter) mountAfter.after(group);
-      } else if (mountParent && group.parentElement !== mountParent) {
-        const inlineProfile = [...mountParent.children].find(node => node.hasAttribute('data-xfc-inline-profile'));
-        if (inlineProfile) inlineProfile.before(group);
-        else mountParent.append(group);
-      }
-      usedGroups.add(group);
-
-      let badge = [...group.children].find(node => node.hasAttribute('data-xfc-velocity'));
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.setAttribute('data-xfc-velocity', '');
-        badge.tabIndex = 0;
-        group.prepend(badge);
-      }
-      // Keep the rate tied to its view-count snapshot. DOM changes and cleanup
-      // timers must not make an unchanged reading tick down on screen.
-      const rate = record.views / Math.max((record.observedAt - record.createdAt) / 3600000, 0.1);
-      const tier = rate >= settings.velocityViralThreshold ? 'viral' : rate >= settings.velocityRisingThreshold ? 'rising' : 'normal';
-      const text = tr('{rate}/小时', { rate: compactCount(rate) });
-      const title = description(record, rate, followers);
-      if (badge.textContent !== text) badge.textContent = text;
-      if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', title); }
-      if (badge.dataset.tier !== tier) badge.dataset.tier = tier;
-      used.add(badge);
-
-      let anchor = badge;
-      for (const signal of buildSignals(record, followers)) {
-        let tag = [...group.children].find(node => node.getAttribute('data-xfc-signal') === signal.kind);
-        if (!tag) {
-          tag = document.createElement('span');
-          tag.setAttribute('data-xfc-signal', signal.kind);
-          tag.tabIndex = 0;
+        let group = webTime ? webTime.nextElementSibling
+          : [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
+            handle ? !node.closest(AUTHOR) : node.closest(AUTHOR) === author);
+        if (webTime && !group?.hasAttribute('data-xfc-velocity-group')) group = null;
+        if (!group) {
+          group = document.createElement('span');
+          group.setAttribute('data-xfc-velocity-group', '');
         }
-        if (tag.previousElementSibling !== anchor) anchor.after(tag);
-        if (tag.textContent !== signal.text) tag.textContent = signal.text;
-        if (tag.title !== signal.title) { tag.title = signal.title; tag.setAttribute('aria-label', signal.title); }
-        if (tag.dataset.xfcTheme !== theme) tag.dataset.xfcTheme = theme;
-        usedSignals.add(tag);
-        anchor = tag;
-      }
+        if (group.dataset.xfcPlacement !== placement) group.dataset.xfcPlacement = placement;
+        if (mountAfter) {
+          if (group.previousElementSibling !== mountAfter) mountAfter.after(group);
+        } else if (mountParent && group.parentElement !== mountParent) {
+          const inlineProfile = [...mountParent.children].find(node => node.hasAttribute('data-xfc-inline-profile'));
+          if (inlineProfile) inlineProfile.before(group);
+          else mountParent.append(group);
+        }
+        usedGroups.add(group);
+
+        let badge = [...group.children].find(node => node.hasAttribute('data-xfc-velocity'));
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.setAttribute('data-xfc-velocity', '');
+          badge.tabIndex = 0;
+          group.prepend(badge);
+        }
+        // Keep the rate tied to its view-count snapshot. DOM changes and cleanup
+        // timers must not make an unchanged reading tick down on screen.
+        const rate = record.views / Math.max((record.observedAt - record.createdAt) / 3600000, 0.1);
+        const tier = rate >= settings.velocityViralThreshold ? 'viral' : rate >= settings.velocityRisingThreshold ? 'rising' : 'normal';
+        const text = tr('{rate}/小时', { rate: compactCount(rate) });
+        const title = description(record, rate, followers);
+        if (badge.textContent !== text) badge.textContent = text;
+        if (badge.title !== title) { badge.title = title; badge.setAttribute('aria-label', title); }
+        if (badge.dataset.tier !== tier) badge.dataset.tier = tier;
+        used.add(badge);
+
+        let anchor = badge;
+        for (const signal of buildSignals(record, followers)) {
+          let tag = [...group.children].find(node => node.getAttribute('data-xfc-signal') === signal.kind);
+          if (!tag) {
+            tag = document.createElement('span');
+            tag.setAttribute('data-xfc-signal', signal.kind);
+            tag.tabIndex = 0;
+          }
+          if (tag.previousElementSibling !== anchor) anchor.after(tag);
+          if (tag.textContent !== signal.text) tag.textContent = signal.text;
+          if (tag.title !== signal.title) { tag.title = signal.title; tag.setAttribute('aria-label', signal.title); }
+          if (tag.dataset.xfcTheme !== theme) tag.dataset.xfcTheme = theme;
+          usedSignals.add(tag);
+          anchor = tag;
+        }
+      } catch { /* A recycled or malformed row must not stop the next one. */ }
     }
     for (const node of document.querySelectorAll('[data-xfc-views]')) if (!usedViews.has(node)) node.remove();
     for (const badge of document.querySelectorAll('[data-xfc-velocity]')) if (!used.has(badge)) badge.remove();
@@ -365,7 +411,9 @@
         followersByHandle.set(handle, { count: user.count, at });
         changedFollowers = true;
       }
-      while (followersByHandle.size > 5000) followersByHandle.delete(followersByHandle.keys().next().value);
+      const working = globalThis.xpandmaxWorkingSet;
+      if (working) working.trim(followersByHandle, working.users);
+      else while (followersByHandle.size > 5000) followersByHandle.delete(followersByHandle.keys().next().value);
       if (changedFollowers) schedule();
       return;
     }
@@ -394,15 +442,21 @@
         }
         tweets.delete(record.id); tweets.set(record.id, clean);
       }
-      while (tweets.size > 5000) tweets.delete(tweets.keys().next().value);
+      const working = globalThis.xpandmaxWorkingSet;
+      if (working) working.trim(tweets, working.posts);
+      else while (tweets.size > 5000) tweets.delete(tweets.keys().next().value);
       schedule();
     }
   });
-  const observer = new MutationObserver(() => schedule(true));
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-testid', 'datetime'] });
+  const observer = new MutationObserver(changes => {
+    const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
+    schedule(!themeChanged);
+  });
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'datetime', 'data-theme'] });
   paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
+  window.addEventListener('scroll', () => { if (document.getElementsByTagName('article').length > 48) schedule(true); }, true);
   setInterval(schedule, 30000);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);
   schedule();

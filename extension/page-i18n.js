@@ -144,6 +144,8 @@
     '已加入「{name}」': 'Added to “{name}”',
     '已将 @{h} 加入特别关注': 'Added @{h} to Special Follow',
     '已将 @{h} 移出特别关注': 'Removed @{h} from Special Follow',
+    '页面中的作者已变化，请重新点击': 'The author changed. Please try again.',
+    '请在 X 中手动添加或移除「{name}」的成员，无需再点星标': 'Add or remove the member manually in “{name}” on X. No need to click the star again.',
     '特别关注操作失败': 'Special Follow didn’t work. Try again.',
     '未确认关注结果，请稍后重试': 'Couldn’t confirm the follow. Try again later.',
     '操作已取消': 'Cancelled.',

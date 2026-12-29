@@ -7,8 +7,9 @@
   };
   const tr = i18n.t;
   const VIEW = '[data-testid="twitterArticleReadView"]';
-  const TITLE = '[data-testid="twitter-article-title"]';
-  const BODY = '[data-testid="longformRichTextComponent"]';
+  const WEB_TITLE = 'h1[data-article-part="title"]';
+  const TITLE = '[data-testid="twitter-article-title"], ' + WEB_TITLE;
+  const BODY = '[data-testid="longformRichTextComponent"], [data-article-part="body"]';
   const TEXT = 'data-xfc-article-text';
   const MARK = 'data-xfc-article-translated';
   const BAR = 'data-xfc-article-bar';
@@ -45,6 +46,14 @@
   }
 
   function units(title, body) {
+    if (body.matches('[data-article-part="body"]')) {
+      // Translate leaf paragraphs only, never an embedded post or media caption.
+      const selector = 'p, h2, h3, h4, h5, h6, blockquote, li';
+      return [title, ...[...body.querySelectorAll(selector)].filter(node =>
+        !node.querySelector(selector + ', img, video, button, code, [data-slot="embedded-tweet-frame"]')
+        && !node.closest('pre, figure, [data-slot="embedded-tweet-frame"]')
+        && node.closest('article') === body.closest('article'))];
+    }
     const blocks = [...body.querySelectorAll('[data-block="true"]')].filter(block =>
       /^(?:H[1-6]|DIV|P|BLOCKQUOTE|LI)$/.test(block.tagName)
       && block.getAttribute('contenteditable') !== 'false' && !block.closest('pre'));
@@ -65,6 +74,12 @@
       node = document.createElement('div');
       node.setAttribute(TEXT, '');
       node.lang = 'zh-CN';
+      if (unit.closest('[data-article-part]')) {
+        // Modern titles can be bare text nodes, without a span to hide.
+        const style = getComputedStyle(unit);
+        node.style.fontSize = style.fontSize;
+        node.style.lineHeight = style.lineHeight;
+      }
       unit.append(node);
     }
     setText(node, text);
@@ -124,7 +139,9 @@
       return;
     }
     const api = window.xpandmaxTranslations;
-    for (const view of document.querySelectorAll(VIEW)) {
+    const views = new Set(document.querySelectorAll(VIEW));
+    for (const title of document.querySelectorAll(WEB_TITLE)) views.add(title.parentElement);
+    for (const view of views) {
       const title = view.querySelector(TITLE);
       const body = view.querySelector(BODY);
       if (!title || !body) { syncBar(view, title, null); continue; }
@@ -172,20 +189,24 @@
     if (!control) return;
     event.preventDefault();
     event.stopPropagation();
-    const view = control.closest(VIEW);
+    const view = control.closest(VIEW) || control.closest('[data-xfc-article-bar]')?.parentElement;
     if (!view) return;
     const key = articleKey(view);
     if (control.hasAttribute('data-xfc-article-toggle') && enabled.has(key)) enabled.delete(key);
     else {
       enabled.add(key);
+      while (enabled.size > 200) enabled.delete(enabled.values().next().value);
       window.xpandmaxTranslations?.enable();
     }
     schedule();
   }, true);
   window.addEventListener('xpandmax:translation', schedule);
   window.addEventListener('xpandmax:power', schedule);
-  const mutationObserver = new MutationObserver(() => schedule(true));
-  mutationObserver.observe(document, { childList: true, subtree: true });
+  const mutationObserver = new MutationObserver(changes => {
+    const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
+    schedule(!themeChanged);
+  });
+  mutationObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-theme'] });
   paced = globalThis.xpandmaxPace?.(render, () => mutationObserver.takeRecords().length > 0) || null;
   schedule();
 })();

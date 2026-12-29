@@ -1,4 +1,14 @@
 // Dedicated test Chromium. Never opens or reuses a personal browser profile.
+import { checkDirectLoads } from '../tests/browser/direct-load.mjs';
+import { checkAccuracy } from '../tests/browser/accuracy.mjs';
+import { checkPopupHealth } from '../tests/browser/health.mjs';
+import { checkPostPanels } from '../tests/browser/post-panels.mjs';
+import { checkActionBars } from '../tests/browser/action-bars.mjs';
+import { checkHomeTabs } from '../tests/browser/home-tabs.mjs';
+import { checkLocalized } from '../tests/browser/localized.mjs';
+import { checkUnread } from '../tests/browser/unread.mjs';
+import { checkLegacyPicker } from '../tests/browser/legacy-special.mjs';
+import { checkWebLayouts } from '../tests/browser/x-web.mjs';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -107,7 +117,7 @@ try {
       if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/graphql/fixture/HomeTimeline') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
       if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/graphql/fixture/PinnedTimelines') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { pinned_timelines: { pinned_timelines: [{ __typename: 'ListPinnedTimeline', list: { id_str: '2129085444763869289', name: '特别关注', mode: 'Private', pinning: true, member_count: 0, user_results: { result: { core: { screen_name: 'fixture_me' } } } } }] } } }) });
       if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/1.1/lists/memberships.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ lists: [] }) });
-      if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/graphql/fixture/ListOwnerships') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { user: { result: { timeline: { timeline: { instructions: [{ entries: [{ content: { itemContent: { list: { id_str: '2129085444763869289', name: '特别关注', mode: 'Private', is_member: false, user_results: { result: { core: { screen_name: 'fixture_me' } } } } } } }] }] } } } } } }) });
+      if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/graphql/fixture/ListOwnerships') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { user: { result: { timeline: { timeline: { instructions: [{ entries: [{ content: { itemContent: { list: { id_str: '2129085444763869289', name: '特别关注', mode: 'Private', is_member: requestURL.searchParams.get('fixtureMember') === 'true', user_results: { result: { core: { screen_name: 'fixture_me' } } } } } } }] }] } } } } } }) });
       if (requestURL.origin === 'https://x.com' && (requestURL.pathname === '/i/api/graphql/fixture/ListAddMember' || requestURL.pathname === '/i/api/graphql/fixture/ListRemoveMember')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { list: { id_str: '2129085444763869289', name: '特别关注', mode: 'Private', member_count: 1 } }, errors: [{ message: 'BadRequest: DecodeException', path: ['list', 'default_banner_media_results', 'result'], code: 214 }] }) });
       if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/1.1/friendships/destroy.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ screen_name: 'fixture_mutual', following: false }) });
       if (requestURL.origin === 'https://x.com' && requestURL.pathname === '/i/api/1.1/friendships/create.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ screen_name: 'fixture_mutual', following: true }) });
@@ -115,6 +125,16 @@ try {
       if (requestURL.protocol === 'chrome-extension:') return route.continue();
       unexpected.push(requestURL.origin + requestURL.pathname); return route.abort();
     });
+    await checkAccuracy(context, check);
+    await checkPopupHealth(context, check, id, output);
+    await checkPostPanels(context, check);
+    await checkActionBars(context, check);
+    await checkHomeTabs(context, check);
+    await checkLocalized(context, check);
+    await checkUnread(context, check);
+    await checkDirectLoads(context, check);
+    await checkLegacyPicker(context, check);
+    await checkWebLayouts(context, check, html, tweet);
     const page = await context.newPage();
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);
@@ -456,6 +476,7 @@ try {
 } catch (error) {
   if (report.status !== 'blocked') report.status = 'failed';
   report.error = error.message;
+  if (!live) console.error(error.stack);
   process.exitCode = report.status === 'blocked' ? 2 : 1;
 } finally {
   await context?.close();

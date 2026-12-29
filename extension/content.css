@@ -16,6 +16,8 @@
 [data-xfc-hide-notification-count="true"] [data-testid="DMDrawerHeader"] [aria-live="polite"],
 [data-xfc-hide-notification-count="true"] [data-testid="DMDrawerHeader"] [aria-label*="未读"],
 [data-xfc-hide-notification-count="true"] [data-testid="DMDrawerHeader"] [aria-label*="unread"],
+[data-xfc-hide-notification-count="true"] :is(nav a:is([href="/notifications"], [href="/messages"], [href="/i/chat"], [href="/i/calls"], [href="/calls"]), button[data-slot="xds-dock-launcher"])
+  span:is([aria-label^="0"], [aria-label^="1"], [aria-label^="2"], [aria-label^="3"], [aria-label^="4"], [aria-label^="5"], [aria-label^="6"], [aria-label^="7"], [aria-label^="8"], [aria-label^="9"]),
 [data-xfc-hide-notification-count="true"] nav a[href="/notifications"] [aria-live="polite"],
 [data-xfc-hide-notification-count="true"] nav a[href="/messages"] [aria-live="polite"],
 [data-xfc-hide-notification-count="true"] nav a[href="/i/chat"] [aria-live="polite"],
@@ -870,10 +872,17 @@
   -webkit-line-clamp: 8 !important;
   overflow: hidden !important;
 }
-[role="group"]:has(> [data-xfc-views]) {
+:is([role="group"], [data-xfc-bar]):has(> [data-xfc-views]) {
   container: xfc-actions / inline-size;
   flex-wrap: wrap;
   row-gap: 6px;
+}
+/* X web centers 36px buttons in a fixed 20px strip. Keep the native
+   centerline when the strip becomes a wrapping container. */
+:is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):has(> [data-xfc-views]) {
+  position: relative;
+  height: auto !important;
+  margin-block: -8px;
 }
 [data-xfc-views] {
   display: inline-flex;
@@ -906,10 +915,45 @@
     flex-basis: 100%;
     margin-inline-end: 0;
   }
-  [role="group"] > :has(> button[data-testid]) { flex-basis: auto !important; }
+  :is([role="group"], [data-xfc-bar]) > :has(> button[data-testid]) { flex-basis: auto !important; }
   [data-xfc-follow-slot] {
     flex: 0 0 auto !important;
     margin-inline-start: 8px;
+  }
+}
+/* X web has an extra action. Reserve the lower line for the native icons
+   before the follow icon starts covering large like counts. */
+@container xfc-actions (max-width: 500px) {
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-views] {
+    order: -1;
+    margin-inline-end: 0;
+    box-sizing: border-box;
+    margin-block-start: 8px;
+    padding-inline: 8px 48px;
+    /* Break before X's zero-min-width flex items, then shrink to fit. */
+    flex: 0 1 calc(100% + 1px);
+  }
+  /* Large interaction counts must not push the share controls to a third line. */
+  :is([role="group"], [data-xfc-bar]) > [data-engagement-action] {
+    flex-basis: 0% !important;
+  }
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-follow-slot] {
+    position: absolute;
+    inset-inline-end: 14px;
+    flex: 0 0 auto !important;
+    top: 7px;
+    margin: 0;
+  }
+}
+@media (width < 512px) {
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):not(:has(> [data-xfc-views])) > [data-xfc-follow-slot] {
+    display: none !important;
+  }
+}
+/* In a media viewer the entire focal post can occupy a narrow side panel. */
+@container post (width < 454px) {
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):not(:has(> [data-xfc-views])) > [data-xfc-follow-slot] {
+    display: none !important;
   }
 }
 [data-xfc-velocity-row] {
@@ -930,6 +974,27 @@
   max-width: 100%;
   margin-inline-start: 6px;
   margin-inline-end: 4px;
+}
+/* X web uses the post container on regular headers and the entire focal
+   post. The velocity tooltip retains both metrics when the chips are hidden. */
+@container post (width < 460px) {
+  [data-xfc-signal] { display: none !important; }
+}
+@media (max-width: 480px) {
+  [data-slot="embedded-tweet-frame"] [data-xfc-signal] { display: none !important; }
+}
+@container post (width < 280px) {
+  :is([data-xfc-not-interested], [data-xfc-block]) { display: none !important; }
+  [data-xfc-velocity-group] { margin-inline: 4px 0; }
+}
+@container post (max-width: 360px) {
+  div:has(> [data-anchor-to-hovered-child] > [data-xfc-velocity-group]) { position: relative; }
+  [data-anchor-to-hovered-child] > [data-xfc-velocity-group] {
+    position: absolute;
+    inset-block-start: 22px;
+    inset-inline-end: 0;
+    margin: 0;
+  }
 }
 [data-xfc-velocity-group][data-xfc-placement="detail-inline"] {
   flex-wrap: wrap;
@@ -989,6 +1054,11 @@
 [data-xfc-signal="saved"][data-xfc-theme="dark"] {
   color: #34d399;
   background: rgba(52, 211, 153, .16);
+}
+[data-article-part][data-xfc-article-translated],
+[data-article-part="body"] [data-xfc-article-translated] {
+  font-size: 0 !important;
+  line-height: 0 !important;
 }
 [data-xfc-article-text] { display: none !important; }
 [data-xfc-article-translated] > [data-xfc-article-text] {
@@ -1060,6 +1130,9 @@
   margin: 0 8px 12px 0 !important;
   border: 1px solid rgb(207, 217, 222) !important;
   border-radius: 9999px !important;
+}
+[data-xfc-special-follow][data-xfc-context="profile"]:has(+ button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]) {
+  margin-bottom: 0 !important;
 }
 [data-xfc-special-follow][data-xfc-context="profile"][data-xfc-theme="dark"] {
   border-color: rgb(83, 100, 113) !important;

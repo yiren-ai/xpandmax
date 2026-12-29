@@ -71,10 +71,10 @@
     const expiredAuthor = data?.expiredAuthors && $('show-author-profile').checked;
     const expiredRate = data?.expiredRates && $('show-tweet-velocity').checked;
     if (!reason) {
-      if (expiredAuthor || expiredRate) reason = 'expired';
+      if (!list && (data.unreadable || data.posts > data.recognized * 2)) reason = 'structure';
+      else if (expiredAuthor || expiredRate) reason = 'expired';
       else if (data.visibleUnread && $('hide-notification-count').checked) reason = 'unread';
       else if (list) reason = !data.accountCounts && $('show-author-profile').checked ? 'accountData' : '';
-      else if (data.unreadable || data.posts > data.recognized * 2) reason = 'structure';
       else if (!data.posts) reason = data.loading ? 'loading' : 'empty';
     }
     function display(count, available, unavailable = false) {

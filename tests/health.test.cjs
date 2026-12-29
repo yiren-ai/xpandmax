@@ -54,3 +54,17 @@ for(const modern of [false,true]) test('health distinguishes ads, unavailable ro
   assert.equal(health().expiredRates,1);
   assert.equal(health().expiredAuthors,1);
 });
+
+test('missing totals ignore legacy posts, embedded quotes and native detail analytics',async t=>{
+  const detail='<article><div class="@container/post"><div><div data-anchor-to-hovered-child><a href="/demo1">Author</a></div></div>'+
+    '<a data-base-ui-tooltip-trigger href="/demo1/status/1">now</a><a href="/demo1/status/1/analytics">統計</a></div></article>';
+  const quote='<div data-slot="embedded-tweet-frame" role="link" data-href="/demo3/status/3">'+row(3)+'</div>';
+  const {w,send}=setup(t,detail+row(2)+quote);
+  w.history.replaceState(null,'','/demo1/status/1');
+  w.Element.prototype.getBoundingClientRect=()=>({top:0,bottom:50,height:50});
+  w.Element.prototype.getClientRects=()=>[{}];
+  send(1,3);await wait();
+  const s=w.xpandmaxPageHealth();
+  assert.deepEqual([s.posts,s.rates,s.missingViews],[2,2,0]);
+  assert.equal(Object.keys(s).length,17); // prior 16 counters plus missingViews
+});

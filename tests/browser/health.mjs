@@ -56,6 +56,19 @@ export async function checkPopupHealth(context, check, id, output) {
     const summary=await ping();
     assert.ok(Object.values(summary).every(n=>Number.isSafeInteger(n)));
     assert.equal(summary.authors,1);assert.equal(summary.rates,1);
+    // Simulate a genuinely missing total while its rate is still present.
+    await tab.addStyleTag({content:'[data-xfc-views]{display:none!important}'});
+    const missing=await ping();
+    assert.equal(missing.missingViews,1);
+    assert.equal(Object.keys(missing).length,Object.keys(summary).length);
+    await snapshot(lang,'missing-views','missingViews');
+    assert.notEqual(await popup.locator('#show-tweet-velocity').evaluate(el=>el.closest('.row').querySelector('.page-state').dataset.state),'ok');
+    await tab.evaluate(()=>document.querySelector('[role="group"]').insertAdjacentHTML('beforeend','<a href="/sample_1/status/301/analytics">統計</a>'));
+    await snapshot(lang,'native-views','normal');
+    assert.equal((await ping()).missingViews,0);
+    await tab.evaluate(()=>document.querySelector('a[href$="/analytics"]').remove());
+    await tab.evaluate(()=>[...document.querySelectorAll('style')].find(s=>s.textContent.startsWith('[data-xfc-views]{display:none'))?.remove());
+    await tab.waitForFunction(()=>document.querySelector('[data-xfc-views]')?.getClientRects().length>0);
     await popup.locator('#show-tweet-velocity').uncheck();
     await snapshot(lang,'feature-off','normal');
     await popup.locator('#show-tweet-velocity').check();

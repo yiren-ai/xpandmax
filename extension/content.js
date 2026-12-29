@@ -403,7 +403,7 @@
   let unreadableAt = 0;
   // This walk is demand-driven. Only aggregate counts leave the isolated world.
   globalThis.xpandmaxPageHealth = () => {
-    const result = { posts: 0, recognized: 0, authors: 0, rates: 0, stars: 0, dismiss: 0,
+    const result = { posts: 0, recognized: 0, authors: 0, rates: 0, missingViews: 0, stars: 0, dismiss: 0,
       accounts: 0, accountCounts: 0, expiredAuthors: 0, expiredRates: 0, visibleUnread: visibleUnread(),
       authorData: 0, rateData: 0, unavailable: 0, unreadable: 0, loading: Number(document.readyState !== 'complete') };
     const expiredCount = handle => Date.now() - counts.get(handle)?.count?.at >= TTL;
@@ -437,7 +437,11 @@
         if (metric === 'ready') result.rateData++;
         if (metric === 'unavailable') result.unavailable++;
         if (has('[data-xfc-layout="card"] [data-xfc-state="ready"]')) result.authors++;
-        if (has('[data-xfc-velocity]')) result.rates++;
+        if (has('[data-xfc-velocity]')) {
+          result.rates++;
+          if (post?.row && !post.quote && !has('[data-xfc-views]')
+            && globalThis.xpandmaxHasNativeViews?.(row, post) === false) result.missingViews++;
+        }
         if (has('[data-xfc-special-follow]')) result.stars++;
         if (has('[data-xfc-not-interested]')) result.dismiss++;
       } catch { /* Leave this row unrecognized. */ }

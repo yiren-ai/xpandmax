@@ -221,11 +221,14 @@
     while (walker.nextNode()) text += walker.currentNode.data;
     return text;
   }
-  function renderViews(author, record, theme, used, fallback) {
-    const article = author.closest('article');
-    if (fallback?.quote || fallback?.nativeViews || !article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
-    // The detail page may show views next to the timestamp, outside the action bar.
-    if (article.querySelector(`a[href*="/status/${record.id}/analytics"]`)) return;
+  // Rendering and the on-demand popup check must agree about X's own
+  // counter, including the timestamp area outside the action bar.
+  function viewTargets(article, id, fallback) {
+    const targets = [];
+    if (fallback?.nativeViews || article.querySelector(`a[href*="/status/${id}/analytics"]`)) {
+      return { native: true, targets };
+    }
+    let native = false;
     const likes = [...article.querySelectorAll('[data-testid="like"], [data-testid="unlike"], [data-engagement-action="like"] button')];
     if (!likes.length && fallback) {
       for (const button of article.querySelectorAll('[role="group"] button[aria-label]')) {
@@ -234,11 +237,23 @@
     }
     for (const like of likes) {
       const bar = globalThis.xpandmaxActionBar ? globalThis.xpandmaxActionBar(like) : like.parentElement.closest('[role="group"]');
-      if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))
-        || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"], [data-engagement-action="views"]')) continue;
-      // The web client labels the native view counter as a generic action.
-      if ([...bar.querySelectorAll('[data-engagement-action="generic"] button[aria-label]')]
-        .some(node => /views?|查看|浏览|次观看/i.test(node.getAttribute('aria-label')) && /\d/.test(node.textContent))) continue;
+      if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))) continue;
+      if (bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"], [data-engagement-action="views"]')
+        || [...bar.querySelectorAll('[data-engagement-action="generic"] button[aria-label]')]
+          .some(node => /views?|查看|浏览|次观看/i.test(node.getAttribute('aria-label')) && /\d/.test(node.textContent))) {
+        native = true;
+      } else {
+        targets.push({ bar, like });
+      }
+    }
+    return { native, targets };
+  }
+  globalThis.xpandmaxHasNativeViews = (article, post) => viewTargets(article, post.id, post).native;
+
+  function renderViews(author, record, theme, used, fallback) {
+    const article = author.closest('article');
+    if (fallback?.quote || !article || (fallback?.header || article.querySelector(AUTHOR)) !== author || article.contains(author.closest('[role="link"]'))) return;
+    for (const {bar, like} of viewTargets(article, record.id, fallback).targets) {
       let anchor = like;
       while (anchor.parentElement !== bar) anchor = anchor.parentElement;
       // content.js owns the slot immediately after Like. Never compete for it.

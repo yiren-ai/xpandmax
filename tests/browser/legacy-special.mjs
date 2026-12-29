@@ -10,7 +10,60 @@ const listId = '50503';
 const list = { id_str: listId, name: 'VIP', mode: 'Private', pinning: true,
   user_results: { result: { core: { screen_name: viewer } } } };
 
+// A bottom bar has no profile link. Exercise the real popup click and
+// storage write for both layouts, without requesting any X operations.
+async function checkNarrowBinding(context, check) {
+  const worker = context.serviceWorkers()[0];
+  const previous = await worker.evaluate(() => chrome.storage.local.get('specialFollowState'));
+  const failures = [];
+  try {
+    for (const modern of [false, true]) {
+      const layout = modern ? 'modern' : 'legacy';
+      const page = await context.newPage();
+      try {
+        const known = { id: listId, name: 'VIP', mode: 'Private', pinned: true };
+        await worker.evaluate(state => chrome.storage.local.set({ specialFollowState: state }), {
+          lastViewerHandle: viewer,
+          accounts: { [viewer]: { list: null, members: {}, knownLists: [known], manualUnbound: true } }
+        });
+        await page.setViewportSize({ width: 400, height: 800 });
+        const nav = modern
+          ? '<a href="/home"></a><a href="/notifications"></a><a href="/i/chat"></a>'
+          : '<a data-testid="AppTabBar_Home_Link" href="/home"></a><a data-testid="AppTabBar_Notifications_Link" href="/notifications"></a>';
+        const name = '<a href="/' + author + '">Writer</a>';
+        const post = modern
+          ? '<div class="@container/post"><div id="r-author">' + name + '</div><a id="r-time" href="/' + author + '/status/50504">1h</a><button aria-label="More">…</button></div>'
+          : '<div data-testid="User-Name">' + name + '<a href="/' + author + '/status/50504"><time>1h</time></a></div><button data-testid="caret">…</button>';
+        await page.route('https://x.com/home', route => route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><meta charset="UTF-8"><nav>' + nav + '</nav><main><article>' + post + '</article></main>'
+        }));
+        await page.goto('https://x.com/home');
+        await page.locator('article [data-xfc-special-follow]').click({ timeout: 4000 });
+        await page.locator('[data-xfc-special-modal-item]').click({ timeout: 4000 });
+        const modal = await page.locator('[data-xfc-special-modal]').count();
+        const toast = await page.locator('[data-xfc-special-toast]').allTextContents();
+        const state = await worker.evaluate(async () => (await chrome.storage.local.get('specialFollowState')).specialFollowState);
+        const account = state.accounts[viewer];
+        if (modal || !toast.some(text => text.includes('已绑定') && text.includes('VIP'))
+            || account?.list?.id !== listId || account.manualUnbound || state.accounts._default?.list) {
+          failures.push({ layout, modal, toast, savedList: account?.list?.id });
+        } else {
+          check('narrow-binding-' + layout, 'Star opens picker, choice persists for the saved viewer, picker closes and confirmation appears');
+        }
+      } finally { await page.close(); }
+    }
+  } finally {
+    await worker.evaluate(async old => {
+      await chrome.storage.local.remove('specialFollowState');
+      await chrome.storage.local.set(old);
+    }, previous);
+  }
+  assert.deepEqual(failures, []);
+}
+
 export async function checkLegacyPicker(context, check) {
+  await checkNarrowBinding(context, check);
   const page = await context.newPage();
   const url = 'https://x.com/' + author;
   const errors = [];

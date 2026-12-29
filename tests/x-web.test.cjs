@@ -284,3 +284,22 @@ test('legacy ListMembers completes despite optional field errors, except with a 
   await wait();
   assert.deepEqual(messages.filter(m => m.kind === 'members').map(m => m.complete), [true, false, false]);
 });
+
+test('a late, older response cannot replace a newer tweet, share text or author count', async t => {
+  const { w, messages } = setup(t);
+  const tweet = (count, text) => ({ __typename:'Tweet', rest_id:'107', views:{ count },
+    details:{created_at_ms:Date.now()-60000, full_text:text},
+    core:{user_results:{result:{core:{screen_name:'demo'}, relationship_counts:{ followers:count }}}} });
+  let resolve;
+  const earlier = new Promise(done => { resolve = done; });
+  await w.fetch(web('HomeTimeline'), { json: earlier });
+  await wait();
+  await w.fetch(web('TweetDetail'), { json: { data: tweet(900,'new') } });
+  await wait();
+  resolve({ data: tweet(100,'old') });
+  await wait();
+  messages.length = 0;
+  w.dispatchEvent(new w.MessageEvent('message', { origin:w.location.origin, source:w, data:{ channel:'x-follower-count-v1',type:'ready' } }));
+  assert.deepEqual([messages.find(m=>m.tweets).tweets[0].views, messages.find(m=>m.users).users[0].count,
+    messages.find(m=>m.texts).texts[0].text], [900,900,'new']);
+});

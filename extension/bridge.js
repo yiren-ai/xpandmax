@@ -3,6 +3,10 @@
   const CHANNEL = 'x-follower-count-v1';
   const MAX_USERS = 5000;
   const users = new Map();
+  // Arrival order is not request order. Keep provenance local; SSR predates
+  // in-page requests and separate requests can start in the same millisecond.
+  let requestOrder = 0;
+  const orderOf = new WeakMap();
   const tweets = new Map();
   const texts = new Map();
   const MAX_TEXT = 30000;
@@ -212,7 +216,7 @@
   }
 
   // Never request tweet details: these metrics come only from responses X already received.
-  function consumeTweets(root) {
+  function consumeTweets(root, order) {
     const stack = [{ node: root, promoted: false }];
     const records = new Map();
     const textRecords = new Map();
@@ -264,11 +268,25 @@
         if (value && typeof value === 'object') stack.push({ node: value, promoted });
       }
     }
-    for (const [id, record] of records) { tweets.delete(id); tweets.set(id, record); }
+    for (const [id, record] of records) {
+      if (orderOf.get(tweets.get(id)) > order) {
+        records.delete(id);
+        textRecords.delete(id);
+        continue;
+      }
+      orderOf.set(record, order);
+      tweets.delete(id);
+      tweets.set(id, record);
+    }
     for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
     while (tweets.size > MAX_USERS) tweets.delete(tweets.keys().next().value);
     publishTweets([...records.values()]);
-    for (const [id, record] of textRecords) { texts.delete(id); texts.set(id, record); }
+    for (const [id, record] of textRecords) {
+      if (orderOf.get(texts.get(id)) > order) { textRecords.delete(id); continue; }
+      orderOf.set(record, order);
+      texts.delete(id);
+      texts.set(id, record);
+    }
     for (const [id, record] of texts) if (now - record.observedAt >= TTL) texts.delete(id);
     while (texts.size > MAX_USERS) texts.delete(texts.keys().next().value);
     publishTexts([...textRecords.values()]);
@@ -534,13 +552,13 @@
     publishLists({ kind: 'member-mutation', action, ...ids, ok, observedAt: now });
   }
 
-  function consume(json, url, startedAt, ids = null) {
+  function consume(json, url, startedAt, ids = null, order = 0) {
     if (!json || typeof json !== 'object') return;
     const path = url ? new URL(url, location.href).pathname : '';
     if (privateField(path.split('/').pop())) return;
     const payload = Object.hasOwn(json, 'data') ? json.data : json;
     const records = extractUsers(payload);
-    consumeTweets(payload);
+    consumeTweets(payload, order);
     const friendshipAction = path.match(/\/friendships\/(create|destroy|cancel)\.json$/)?.[1];
     const blockAction = path.match(/\/blocks\/(create|destroy)\.json$/)?.[1];
     const action = friendshipAction || blockAction;
@@ -582,7 +600,8 @@
         const at = followField && !action ? startedAt : now;
         const previous = cached[field]?.at;
         if (followField && (previous > at || (!action && previous === at))) continue;
-        cached[field] = { value: record[field], at };
+        if (!followField && cached[field]?.order > order) continue;
+        cached[field] = { value: record[field], at, order };
         update[field] = record[field];
         if (followField) (update.observedAt ||= {})[field] = at;
       }
@@ -760,6 +779,7 @@
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
     const startedAt = Date.now();
+    const order = ++requestOrder;
     const input = args[0];
     const operation = memberOperation(typeof input === 'string' ? input : input?.url ?? input?.href);
     let ids;
@@ -777,7 +797,7 @@
       if (response.ok && isUserResponse(response.url)) {
         response.clone().json().then(async json => {
           const matched = operation && operation === memberOperation(response.url);
-          consume(json, response.url, startedAt, matched ? await ids : null);
+          consume(json, response.url, startedAt, matched ? await ids : null, order);
         }).catch(() => {});
       }
     }).catch(() => {});
@@ -801,14 +821,15 @@
   const originalSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...args) {
     const startedAt = Date.now();
+    const order = ++requestOrder;
     const operation = xhrOps.get(this);
     const ids = operation ? memberIds(args[0]) : null;
     this.addEventListener('loadend', () => {
       try {
         if (this.status < 200 || this.status >= 300 || !isUserResponse(this.responseURL)) return;
         const matched = operation && operation === memberOperation(this.responseURL);
-        if (this.responseType === 'json') consume(this.response, this.responseURL, startedAt, matched ? ids : null);
-        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL, startedAt, matched ? ids : null);
+        if (this.responseType === 'json') consume(this.response, this.responseURL, startedAt, matched ? ids : null, order);
+        else if (!this.responseType || this.responseType === 'text') consume(JSON.parse(this.responseText), this.responseURL, startedAt, matched ? ids : null, order);
       } catch { /* 非 JSON 或接口异常时，不改动页面行为。 */ }
     }, { once: true });
     return Reflect.apply(originalSend, this, args);

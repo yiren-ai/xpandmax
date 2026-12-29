@@ -920,8 +920,13 @@
     flex: 0 0 auto !important;
     margin-inline-start: 8px;
   }
-  /* Let X keep its own line, with views and follow above it. */
+}
+/* X web has an extra action. Reserve the lower line for the native icons
+   before the follow icon starts covering large like counts. */
+@container xfc-actions (max-width: 500px) {
   :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-views] {
+    order: -1;
+    margin-inline-end: 0;
     box-sizing: border-box;
     margin-block-start: 8px;
     padding-inline: 8px 48px;
@@ -935,6 +940,7 @@
   :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-follow-slot] {
     position: absolute;
     inset-inline-end: 14px;
+    flex: 0 0 auto !important;
     top: 7px;
     margin: 0;
   }
@@ -944,8 +950,9 @@
     display: none !important;
   }
 }
-@media (max-width: 360px) {
-  article:has([data-engagement-action="like"]) :is([data-xfc-not-interested], [data-xfc-block]) {
+/* In a media viewer the entire focal post can occupy a narrow side panel. */
+@container post (width < 454px) {
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):not(:has(> [data-xfc-views])) > [data-xfc-follow-slot] {
     display: none !important;
   }
 }
@@ -967,6 +974,27 @@
   max-width: 100%;
   margin-inline-start: 6px;
   margin-inline-end: 4px;
+}
+/* X web uses the post container on regular headers and the entire focal
+   post. The velocity tooltip retains both metrics when the chips are hidden. */
+@container post (width < 460px) {
+  [data-xfc-signal] { display: none !important; }
+}
+@media (max-width: 480px) {
+  [data-slot="embedded-tweet-frame"] [data-xfc-signal] { display: none !important; }
+}
+@container post (width < 280px) {
+  :is([data-xfc-not-interested], [data-xfc-block]) { display: none !important; }
+  [data-xfc-velocity-group] { margin-inline: 4px 0; }
+}
+@container post (max-width: 360px) {
+  div:has(> [data-anchor-to-hovered-child] > [data-xfc-velocity-group]) { position: relative; }
+  [data-anchor-to-hovered-child] > [data-xfc-velocity-group] {
+    position: absolute;
+    inset-block-start: 22px;
+    inset-inline-end: 0;
+    margin: 0;
+  }
 }
 [data-xfc-velocity-group][data-xfc-placement="detail-inline"] {
   flex-wrap: wrap;

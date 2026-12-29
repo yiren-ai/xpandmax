@@ -2,6 +2,7 @@
 import { checkDirectLoads } from '../tests/browser/direct-load.mjs';
 import { checkAccuracy } from '../tests/browser/accuracy.mjs';
 import { checkPopupHealth } from '../tests/browser/health.mjs';
+import { checkPostPanels } from '../tests/browser/post-panels.mjs';
 import { checkActionBars } from '../tests/browser/action-bars.mjs';
 import { checkHomeTabs } from '../tests/browser/home-tabs.mjs';
 import { checkLocalized } from '../tests/browser/localized.mjs';
@@ -126,6 +127,7 @@ try {
     });
     await checkAccuracy(context, check);
     await checkPopupHealth(context, check, id, output);
+    await checkPostPanels(context, check);
     await checkActionBars(context, check);
     await checkHomeTabs(context, check);
     await checkLocalized(context, check);

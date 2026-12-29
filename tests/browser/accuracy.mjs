@@ -93,7 +93,29 @@ export async function checkAccuracy(context, check) {
       && window.original.querySelector('[data-xfc-count]')?.textContent==='678');
     assert.equal(await page.evaluate(()=>window.original===document.querySelector('li article')),true);
     assert.deepEqual(await read(),[replacement,...source.slice(1)].map(expected));
+    // Hold an earlier request open until the later response is on screen.
+    const latest = ['308','fresh_x',707,987];
+    let release;
+    const held = new Promise(resolve=>{ release=resolve; });
+    await page.route('https://x.com/i/api/graphql/matrix/Stale',async route=>{
+      await held;
+      await route.fulfill({json:{data:record(replacement)}});
+    });
+    const pendingRequest = page.waitForRequest('https://x.com/i/api/graphql/matrix/Stale');
+    await page.evaluate(()=>{window.late=fetch('/i/api/graphql/matrix/Stale').then(r=>r.json());});
+    await pendingRequest;
+    responses.TweetDetail=record(latest);
+    await receive('TweetDetail');
+    await page.waitForFunction(()=>window.original.querySelector('[data-xfc-views]')?.textContent==='987'
+      && window.original.querySelector('[data-xfc-count]')?.textContent==='707');
+    release();
+    await page.evaluate(async()=>{
+      await window.late;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    });
+    assert.deepEqual(await read(),[latest,...source.slice(1)].map(expected));
     await page.close();
+    check('order-'+(modern?'new':'old'),'Delayed response cannot roll back the newer count, total or rate on a reused article');
     check('accuracy-'+(modern?'new':'old'),'Main, quote and replies, shared authors, repost, duplicate, long text, card, pending and reused row checked against source');
   }
 }

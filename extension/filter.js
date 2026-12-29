@@ -54,7 +54,7 @@
     return output;
   }
 
-  const ownHandle = globalThis.xpandmaxViewerHandle || (() => '');
+  const ownHandle = globalThis.xpandmaxOwnHandle || globalThis.xpandmaxViewerHandle || (() => '');
 
   function pageContext() {
     const parts = location.pathname.split('/').filter(Boolean);

@@ -305,14 +305,14 @@
     const body = field('-text') || (detail || frame ? [...article.querySelectorAll('div[lang]')].find(own) : null);
     const nativeViews = samePost.some(node => /views?|查看|浏览|次观看/i.test(node.textContent));
     const menus = frame ? [] : [...container.querySelectorAll('button')].filter(node =>
-      own(node) && !node.closest('[role="group"]') && (/^(?:More|更多|更多选项)$/i.test(node.getAttribute('aria-label'))
+      own(node) && !node.closest('[role="group"], [data-engagement-action]') && (/^(?:More|更多|更多选项)$/i.test(node.getAttribute('aria-label'))
         || node.matches('[data-slot="xds-menu-trigger"][aria-haspopup="menu"]')));
     return { header, handle, id: match[2], row: container, link, body, nativeViews,
       quote: !!frame, caret: menus.length === 1 ? menus[0] : null };
   }
   globalThis.xpandmaxWebPost = webPost;
 
-  const viewer = globalThis.xpandmaxViewerHandle || (() => '');
+  const viewer = globalThis.xpandmaxOwnHandle || globalThis.xpandmaxViewerHandle || (() => '');
 
   // X can omit the author test ID. Require a timestamp permalink and a matching
   // profile link in the same post. Never infer an author from body mentions.
@@ -730,7 +730,7 @@
       if (quote && article.contains(quote)) continue;
       const richText = button.closest('[data-testid="twitterArticleRichTextView"], [data-testid="longformRichTextComponent"]');
       if (richText && article.contains(richText)) continue;
-      const group = button.closest('[role="group"]');
+      const group = globalThis.xpandmaxActionBar ? globalThis.xpandmaxActionBar(button) : button.closest('[role="group"]');
       if (!group || !article.contains(group) || seen.has(group)) continue;
       let slot = button.parentElement;
       while (slot && slot.parentElement !== group) {

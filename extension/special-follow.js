@@ -227,6 +227,7 @@
   }
 
   function bindList(item, { clearMembers = true } = {}) {
+    if (item && !detectViewerHandle() && (storageState.lastViewerHandle || globalThis.xpandmaxOwnHandle?.())) return null;
     const clean = sanitizeList(item);
     const account = ensureAccount();
     if (!clean) {
@@ -249,7 +250,8 @@
 
   function mergeKnownLists(lists, allowAutoBind = true, viewerHint = '') {
     if (!Array.isArray(lists) || !lists.length) return false;
-    const detected = detectViewerHandle() || normalizeHandle(viewerHint) || storageState.lastViewerHandle;
+    const detected = detectViewerHandle() || normalizeHandle(viewerHint);
+    if (!detected && (storageState.lastViewerHandle || globalThis.xpandmaxOwnHandle?.())) return false;
     const key = detected || '_default';
     if (detected && storageState.accounts._default && !storageState.accounts[detected]) {
       storageState.accounts[detected] = storageState.accounts._default;
@@ -537,7 +539,7 @@
             warning.hidden = false;
             return;
           }
-          bindList(item);
+          if (!bindList(item)) return;
           closeBindModal();
           showToast(pendingHandle
             ? tr('已绑定「{name}」，再点一次星标即可将 @{h} 加入特别关注', { name: item.name, h: pendingHandle })
@@ -677,7 +679,7 @@
   function profileTrigger(handle) {
     const legacy = document.querySelector('[data-testid="primaryColumn"] [data-testid="userActions"]');
     if (legacy) return legacy;
-    const viewer = detectViewerHandle();
+    const viewer = (globalThis.xpandmaxOwnHandle || detectViewerHandle)();
     if (!viewer || viewer === handle || location.pathname.split('/')[1]?.toLowerCase() !== handle) return null;
     const matches = new Set();
     for (const link of document.querySelectorAll('main a[href$="/followers"], main a[href$="/verified_followers"]')) {
@@ -1320,6 +1322,7 @@
     syncHomeTabOrder,
     isViewingBoundListTimeline,
     tryAutoSwitchHomeTab,
+    lastViewer: () => storageState.lastViewerHandle,
     isLoaded: () => storageLoaded
   };
 })();

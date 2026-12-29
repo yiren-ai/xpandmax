@@ -201,8 +201,11 @@
   }, true);
   window.addEventListener('xpandmax:translation', schedule);
   window.addEventListener('xpandmax:power', schedule);
-  const mutationObserver = new MutationObserver(() => schedule(true));
-  mutationObserver.observe(document, { childList: true, subtree: true });
+  const mutationObserver = new MutationObserver(changes => {
+    const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
+    schedule(!themeChanged);
+  });
+  mutationObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-theme'] });
   paced = globalThis.xpandmaxPace?.(render, () => mutationObserver.takeRecords().length > 0) || null;
   schedule();
 })();

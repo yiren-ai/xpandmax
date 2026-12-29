@@ -260,7 +260,11 @@
     const own = node => node.closest('article') === article && !node.closest('[data-xfc-inline-profile], [id$="-text"]');
     const frame = article.closest('[role="link"][data-slot="embedded-tweet-frame"][data-href]');
     let headers = [...article.querySelectorAll('[id$="-author"]')].filter(own);
-    const detail = !headers.length && !frame && /^\/\w{1,15}\/status\/\d+\/?$/.test(location.pathname);
+    // These overlays keep the focal post mounted. Quotes and edit history
+    // are separate pages, even if they contain links to the same post.
+    const detail = !headers.length && !frame && location.pathname.match(
+      /^(\/\w{1,15}\/status\/\d{1,25})(?:\/(?:photo\/\d+|video\/\d+|analytics|people))?\/?$/i
+    )?.[1].toLowerCase();
     // Focal posts and the nested article in an embedded card omit the IDs.
     if (!headers.length && (detail || frame)) {
       headers = [...article.querySelectorAll('[data-anchor-to-hovered-child]')].filter(own);
@@ -283,7 +287,8 @@
       if (links.length === 1) time = links[0];
     }
     const samePost = detail ? [...article.querySelectorAll('a[data-base-ui-tooltip-trigger][href]')]
-      .filter(node => own(node) && node.origin === location.origin && node.pathname === location.pathname
+      .filter(node => own(node) && node.origin === location.origin
+        && node.pathname.replace(/\/(?:history\/?)?$/i, '').toLowerCase() === detail
         && !node.closest('div[lang]')) : [];
     const href = frame?.getAttribute('data-href') ?? (detail ? samePost[0]?.getAttribute('href')
       : time?.matches('a[href]') && own(time) && time.getAttribute('href'));
@@ -1552,6 +1557,7 @@
     if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
       return mutation.target.getAttribute?.('role') === 'tab';
     }
+    if (mutation.attributeName === 'data-theme') return mutation.target === document.documentElement;
     if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
       return mutation.target === document.body || mutation.target === document.documentElement;
     }
@@ -1560,10 +1566,20 @@
       && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
       && !mutation.target.closest?.('[data-xfc-special-toast]');
   });
-  const observer = new MutationObserver(mutations => { if (relevant(mutations)) schedule(true); });
+  const observer = new MutationObserver(mutations => {
+    if (mutations.some(m => m.attributeName === 'data-theme' && m.target === document.documentElement)) {
+      // A theme switch should not wait for the mutation throttle. Floating
+      // controls can outlive the render that opened them.
+      const theme = pageTheme();
+      for (const node of document.querySelectorAll('[data-xfc-special-modal-backdrop], [data-xfc-special-modal], [data-xfc-special-toast], [data-xfc-copy-toast], [data-xfc-preview]')) {
+        if (node.dataset.xfcTheme !== theme) node.dataset.xfcTheme = theme;
+      }
+      schedule();
+    } else if (relevant(mutations)) schedule(true);
+  });
   observer.observe(document, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
+    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-theme', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
   });
   paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);

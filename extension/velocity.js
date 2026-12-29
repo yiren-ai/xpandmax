@@ -404,8 +404,11 @@
       schedule();
     }
   });
-  const observer = new MutationObserver(() => schedule(true));
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'datetime'] });
+  const observer = new MutationObserver(changes => {
+    const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
+    schedule(!themeChanged);
+  });
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'datetime', 'data-theme'] });
   paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);

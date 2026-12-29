@@ -36,3 +36,21 @@ test('a failing post cannot suppress subsequent author or rate rendering',async 
   assert.equal(doc.querySelector('article:last-child [data-xfc-count]')?.textContent,'2');
   assert.ok(doc.querySelector('article:last-child [data-xfc-velocity]'));
 });
+
+for(const modern of [false,true]) test('health distinguishes ads, unavailable rows and expired data, modern='+modern,async t=>{
+  const article=modern?'<article><div class="@container/post"><div id="p-author"><a href="/demo1">Demo</a></div><a id="p-time" href="/demo1/status/1">1h</a></div></article>':row(1);
+  const ad=modern?'<li data-index="1" data-key="promoted-tweet-2"><article></article></li>':'<li data-testid="placementTracking"><article></article></li>';
+  const {w,doc,send}=setup(t,'<ul><li>'+article+'</li>'+ad+ad+'</ul>');
+  for(const n of doc.querySelectorAll('article'))n.getBoundingClientRect=()=>({height:100,bottom:100,top:0});
+  send(1,1);await wait();
+  const health=()=>w.xpandmaxPageHealth();
+  assert.equal(health().posts,1);
+  assert.equal(health().rateData,1);
+  assert.equal(health().expiredRates,0);
+  const now=Date.now();
+  w.Date.now=()=>now+31*60*1000;
+  w.dispatchEvent(new w.Event('popstate'));await wait();
+  assert.equal(doc.querySelector('[data-xfc-velocity]'),null);
+  assert.equal(health().expiredRates,1);
+  assert.equal(health().expiredAuthors,1);
+});

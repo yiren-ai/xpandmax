@@ -66,6 +66,26 @@ export async function checkPopupHealth(context, check, id, output) {
     await snapshot(lang,'structure','structure');
     await tab.evaluate(()=>document.querySelector('article').remove());
     await snapshot(lang,'empty','empty');
+    await tab.evaluate(()=>{
+      document.querySelector('main').innerHTML='<div data-testid="UserCell"><a href="/sample_1">Sample</a></div>';
+    });
+    await popup.waitForFunction(()=>document.querySelector('#refresh-tip').dataset.kind==='normal',null,{timeout:3500});
+    await snapshot(lang,'accounts','normal');
+    assert.equal((await ping()).accounts,1);
+    await tab.evaluate(()=>{
+      document.querySelector('main').innerHTML='<div><div><span><a href="/demo"><div dir="auto">Demo</div></a></span><span><a href="/demo" tabindex="-1"><span dir="ltr">@demo</span></a></span></div><span><button data-slot="xds-button">Follow</button></span></div>';
+    });
+    await snapshot(lang,'no-count','accountData');
+    assert.equal((await ping()).accounts,1);
+    await tab.evaluate(()=>{document.querySelector('main').replaceChildren();document.title='(4) Demo'});
+    await tab.waitForFunction(()=>document.title==='Demo');
+    assert.equal((await ping()).visibleUnread,0);
+    await tab.evaluate(()=>document.querySelector('nav').insertAdjacentHTML('beforeend','<a href="/notifications"><span aria-label="3" style="display:block!important">3</span></a>'));
+    await snapshot(lang,'unread','unread');
+    assert.equal((await ping()).visibleUnread,1);
+    await tab.evaluate(()=>document.querySelector('nav a[href="/notifications"]').remove());
+    await popup.evaluate(()=>{window.fixtureState={posts:1,recognized:1,expiredRates:1,expiredAuthors:1,unreadable:1,visibleUnread:0}});
+    await snapshot(lang,'expired','expired');
     await popup.evaluate(()=>{window.fixtureState=true});
     await snapshot(lang,'unknown','unknown');
     await popup.evaluate(()=>{window.fixtureState={posts:0,loading:1}});

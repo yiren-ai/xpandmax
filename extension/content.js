@@ -379,16 +379,36 @@
   // velocity.js runs in the same isolated world, independently of the profile toggle.
   globalThis.xpandmaxFallbackAuthors = fallbackAuthors;
 
+  function visibleUnread() {
+    if (/^\(\d+\+?\)\s+/.test(document.title)) return 1;
+    const scopes = 'nav a:is([href="/notifications"],[href="/messages"],[href="/i/chat"],[href="/i/calls"],[href="/calls"]), ' +
+      'button[data-slot="xds-dock-launcher"], [data-testid="chat-drawer-main"], [data-testid="DMDrawerHeader"], ' +
+      '[data-testid="AppTabBar_Notifications_Link"], [data-testid="AppTabBar_DirectMessage_Link"], [data-testid="AppTabBar_Calls_Link"]';
+    for (const scope of document.querySelectorAll(scopes)) {
+      for (const node of scope.querySelectorAll('span, [aria-live="polite"], [aria-label]')) {
+        if (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden') continue;
+        if (/^\d+\+?$/.test(node.getAttribute('aria-label') || '') || (!node.childElementCount && /^\d+\+?$/.test(node.textContent.trim()))) return 1;
+      }
+    }
+    return 0;
+  }
+
   let unreadableAt = 0;
   // This walk is demand-driven. Only aggregate counts leave the isolated world.
   globalThis.xpandmaxPageHealth = () => {
     const result = { posts: 0, recognized: 0, authors: 0, rates: 0, stars: 0, dismiss: 0,
+      accounts: 0, accountCounts: 0, expiredAuthors: 0, expiredRates: 0, visibleUnread: visibleUnread(),
       authorData: 0, rateData: 0, unavailable: 0, unreadable: 0, loading: Number(document.readyState !== 'complete') };
+    const expiredCount = handle => Date.now() - counts.get(handle)?.count?.at >= TTL;
+    const nearby = row => {
+      const box = row.getBoundingClientRect();
+      return box.height && box.bottom >= -innerHeight && box.top <= innerHeight * 2;
+    };
     const near = new Set();
     for (const row of document.querySelectorAll('article')) {
       if (row.closest('[data-slot="embedded-tweet-frame"], [data-testid="placementTracking"], [data-testid="twitterArticleReadView"]')) continue;
-      const box = row.getBoundingClientRect();
-      if (box.height && box.bottom >= -innerHeight && box.top <= innerHeight * 2) near.add(row);
+      if (row.closest('li[data-key^="promoted-"]')) continue;
+      if (nearby(row)) near.add(row);
     }
     const inferred = fallbackAuthors(near);
     for (const row of near) {
@@ -401,6 +421,8 @@
         const metric = globalThis.xpandmaxMetricState?.(header, post);
         if (!handle || !metric || metric === 'unknown') continue;
         result.recognized++;
+        if (expiredCount(handle)) result.expiredAuthors++;
+        if (metric === 'expired') result.expiredRates++;
         const has = selector => [...row.querySelectorAll(selector)].some(node =>
           node.closest('article') === row && !row.contains(node.closest('[role="link"]')) && node.getClientRects().length);
         const data = profileData(handle);
@@ -412,6 +434,21 @@
         if (has('[data-xfc-special-follow]')) result.stars++;
         if (has('[data-xfc-not-interested]')) result.dismiss++;
       } catch { /* Leave this row unrecognized. */ }
+    }
+    // Account-only pages have no post velocity. Do not let sidebar
+    // recommendations mask an unrecognized home timeline.
+    if (!result.posts) {
+      const accounts = modernAccountRows();
+      for (const cell of document.querySelectorAll('[data-testid="UserCell"]')) {
+        const profile = profileLink(cell);
+        if (profile) accounts.push({ root: cell, handle: profile.handle });
+      }
+      for (const { root, handle } of accounts) {
+        if (!nearby(root)) continue;
+        result.accounts++;
+        if (expiredCount(handle)) result.expiredAuthors++;
+        if (root.querySelector('[data-xfc-badge][data-xfc-state="ready"]')?.getClientRects().length) result.accountCounts++;
+      }
     }
     result.unreadable = Number(unreadableAt > 0 && Date.now() - unreadableAt < 30000 && !result.rateData);
     return result;

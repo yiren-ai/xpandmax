@@ -50,9 +50,12 @@
     empty: ['屏幕附近没有帖子。', '打开一条帖子即可查看。'],
     unknown: ['暂时无法确认显示情况。', '请在有帖子的 X 页面重试。'],
     unavailable: ['X 没有提供可用的浏览量。', '请查看其他帖子。'],
+    expired: ['页面上的数据已过期。', '请先保存草稿，再刷新 X。'],
+    unread: ['页面或标签页上还有未读数字。', '请保存草稿后刷新 X，仍有数字请反馈。'],
+    accountData: ['X 暂未提供这些账号的粉丝数。', '可将鼠标移到账号名上查看。'],
     loading: ['页面还在加载。', '请稍等片刻。']
   };
-  const labels = { ok: '✓ 已显示', wait: '等数据', off: '已关闭', unknown: '待确认', on: '已开启', absent: '暂无数据' };
+  const labels = { ok: '✓ 已显示', wait: '等数据', off: '已关闭', unknown: '待确认', on: '已开启', absent: '暂无数据', clear: '未见数字', visible: '仍有数字', expired: '已过期' };
   const badges = new Map();
   for (const id of ['show-author-profile', 'show-tweet-velocity', 'show-special-follow',
     'show-not-interested', 'hide-notification-count', 'content-filter']) {
@@ -64,8 +67,14 @@
 
   function displayHealth(data, problem) {
     let reason = problem;
+    const list = data?.accounts && !data.posts;
+    const expiredAuthor = data?.expiredAuthors && $('show-author-profile').checked;
+    const expiredRate = data?.expiredRates && $('show-tweet-velocity').checked;
     if (!reason) {
-      if (data.unreadable || data.posts > data.recognized * 2) reason = 'structure';
+      if (expiredAuthor || expiredRate) reason = 'expired';
+      else if (data.visibleUnread && $('hide-notification-count').checked) reason = 'unread';
+      else if (list) reason = !data.accountCounts && $('show-author-profile').checked ? 'accountData' : '';
+      else if (data.unreadable || data.posts > data.recognized * 2) reason = 'structure';
       else if (!data.posts) reason = data.loading ? 'loading' : 'empty';
     }
     function display(count, available, unavailable = false) {
@@ -75,11 +84,11 @@
       return unavailable ? 'absent' : 'wait';
     }
     const states = {
-      'show-author-profile': display(data?.authors, data?.authorData),
-      'show-tweet-velocity': display(data?.rates, data?.rateData, data?.unavailable),
+      'show-author-profile': expiredAuthor ? 'expired' : list ? (data.accountCounts ? 'ok' : 'absent') : display(data?.authors, data?.authorData),
+      'show-tweet-velocity': expiredRate ? 'expired' : list ? 'on' : display(data?.rates, data?.rateData, data?.unavailable),
       'show-special-follow': data?.stars ? 'ok' : 'unknown',
       'show-not-interested': data?.dismiss ? 'ok' : 'on',
-      'hide-notification-count': 'on', 'content-filter': 'on'
+      'hide-notification-count': data?.visibleUnread === 0 ? 'clear' : data?.visibleUnread ? 'visible' : 'unknown', 'content-filter': 'on'
     };
     for (const [id, badge] of badges) {
       const state = power.checked && $(id).checked ? states[id] : 'off';

@@ -21,6 +21,8 @@
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
   const changed = new Set();
   const tweets = new Map();
+  // Keep only identifiers still in the previous render, never expired metrics.
+  const expired = new Set();
   const followersByHandle = new Map();
   let scheduled = false;
   let paced = null;
@@ -195,7 +197,8 @@
     const id = tweetId(header, fallback);
     const record = tweets.get(id);
     if (!id) return 'unknown';
-    if (!record || Date.now() - record.observedAt >= TTL) return 'waiting';
+    if (!record) return expired.has(id) ? 'expired' : 'waiting';
+    if (Date.now() - record.observedAt >= TTL) return 'expired';
     return record.valid ? 'ready' : 'unavailable';
   };
 
@@ -259,7 +262,13 @@
   function render() {
     scheduled = false;
     const now = Date.now();
-    for (const [id, record] of tweets) if (now - record.observedAt >= TTL) tweets.delete(id);
+    const previous = globalThis.xpandmaxWorkingSet?.posts;
+    for (const id of expired) if (!previous?.has(id) || tweets.has(id)) expired.delete(id);
+    for (const [id, record] of tweets) {
+      if (now - record.observedAt < TTL) continue;
+      if (record.valid && previous?.has(id) && expired.size < 5000) expired.add(id);
+      tweets.delete(id);
+    }
     for (const [handle, entry] of followersByHandle) if (now - entry.at >= TTL) followersByHandle.delete(handle);
     const used = new Set();
     const usedSignals = new Set();

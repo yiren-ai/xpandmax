@@ -874,11 +874,17 @@ for (const modern of [false,true]) {
     send(w,[{handle:'demo',count:777}]);await tick();
     assert.equal(main.querySelector('[data-xfc-badge]'),null);
   });
-  test('account rows reuse the same pending, preview and relation UI, modern='+modern,async t=>{
+  test('account rows handle late counts, previews and relationships, modern='+modern,async t=>{
     const {w,main}=setup(modern?accountRow('Demo','正在关注'):cell('Demo'));
     t.after(()=>w.close());
     const badge=()=>main.querySelector('[data-xfc-badge]');
-    await tick();assert.equal(badge()?.textContent,'粉丝 —');
+    await tick();assert.equal(badge()?.textContent,modern ? undefined : '粉丝 —');
+    if(modern){
+      assert.equal(main.querySelector('[data-xfc-name-row], [data-xfc-list-meta]'),null);
+      send(w,[{handle:'Demo',followedBy:true}]);await tick();
+      assert.equal(badge(),null);
+      assert.equal(main.querySelector('a[tabindex] + [data-xfc-list-meta]')?.textContent,'关注了你');
+    }
     send(w,[{handle:'Demo',count:345,createdAt:Date.UTC(2011,2,1),following:true,followedBy:true}]);await tick();
     assert.match(main.textContent,/粉丝 345.*2011年.*互关/);
     badge().focus();assert.match(w.document.querySelector('[data-xfc-preview]').textContent,/345/);
@@ -887,7 +893,9 @@ for (const modern of [false,true]) {
       if(a.textContent==='@Demo') a.firstChild.textContent='@Other';
     }
     main.querySelector('[data-testid^="UserAvatar"]')?.remove();
-    await tick();assert.equal(badge()?.textContent,'粉丝 —');assert.doesNotMatch(main.textContent,/345|互关|2011年/);
+    await tick();assert.equal(badge()?.textContent,modern ? undefined : '粉丝 —');
+    if(modern)assert.equal(main.querySelector('[data-xfc-name-row],[data-xfc-list-meta]'),null);
+    assert.doesNotMatch(main.textContent,/345|互关|2011年/);
     send(w,[{handle:'Other',count:765,followedBy:true}]);await tick();
     assert.match(main.textContent,/765.*关注了你/);
     w.document.documentElement.dataset.xfcShowAuthorProfile='false';await tick();assert.equal(badge(),null);
@@ -898,7 +906,24 @@ test('account card recognition rejects ambiguous, unrelated and floating rows',a
   const {w,main}=setup('<div role="link" data-href="/Demo">'+r+'</div><article>'+r+'</article><nav>'+r+'</nav>'+
     '<div role="menu">'+r+'</div><div data-slot="xds-hover-card">'+r+'</div>'+
     r.replace('href="/Demo"','href="/Other"')+r.replace('</button>','</button><button data-slot="xds-button">Follow</button>')+accountRow('Demo','Subscribe'));
-  t.after(()=>w.close());await tick();
+  t.after(()=>w.close());send(w,[{handle:'Demo',count:23}]);await tick();
   assert.equal(main.querySelectorAll('[data-xfc-badge]').length,1);
   assert.ok(main.firstElementChild.querySelector('[data-xfc-badge]'));
+});
+
+test('modern card checks exact account in native button and allows RTL order', async t=>{
+  const action=(name,label,text)=>accountRow(name,text).replace('data-slot=', 'aria-label="'+label+'" data-slot=');
+  const {w,main}=setup(action('Alpha','フォロー @Alpha','フォロー')+action('Beta','متابعة Beta@','متابعة')+
+    action('Other','Follow @Other2','Follow')+action('Delta','フォロー @Other','フォロー'));
+  t.after(()=>w.close());
+  send(w,['Alpha','Beta','Other','Delta'].map(handle=>({handle,count:23})));await tick();
+  assert.deepEqual([...main.querySelectorAll('[data-xfc-badge]')].map(b=>b.dataset.xfcHandle),['alpha','beta']);
+});
+
+test('registration year can appear alone on a modern account row', async t=>{
+  const {w,main}=setup(accountRow('Demo'));
+  t.after(()=>w.close());
+  send(w,[{handle:'demo',createdAt:Date.UTC(2012,3,1)}]);await tick();
+  assert.equal(main.querySelector('[data-xfc-badge]'),null);
+  assert.equal(main.querySelector('a[tabindex] + [data-xfc-list-meta]')?.textContent,'2012年');
 });

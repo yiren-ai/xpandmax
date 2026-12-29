@@ -33,7 +33,7 @@
     `关注 ${suffix}`, `關注 ${suffix}`, `跟隨 ${suffix}`, `追蹤 ${suffix}`, `follow ${suffix}`,
     `${suffix}さんをフォロー`, `${suffix}をフォロー`,
     `${suffix} 님 팔로우하기`, `${suffix} 님 팔로우`,
-    `seguir a ${suffix}`, `suivre ${suffix}`, `${suffix} folgen`, `segui ${suffix}`
+    `seguir a ${suffix}`, `seguir ${suffix}`, `suivre ${suffix}`, `${suffix} folgen`, `segui ${suffix}`
   ];
   const unfollowLabels = suffix => [
     `取消关注 ${suffix}`, `取消關注 ${suffix}`, `取消跟隨 ${suffix}`, `取消追蹤 ${suffix}`, `unfollow ${suffix}`,
@@ -46,7 +46,7 @@
     `屏蔽 ${suffix}`, `封鎖 ${suffix}`, `封锁 ${suffix}`, `block ${suffix}`,
     `${suffix}さんをブロック`, `${suffix}をブロック`,
     `${suffix} 님 차단하기`, `${suffix} 님 차단`,
-    `bloquear a ${suffix}`, `bloquer ${suffix}`, `${suffix} blockieren`, `blocca ${suffix}`
+    `bloquear a ${suffix}`, `bloquear ${suffix}`, `bloquer ${suffix}`, `${suffix} blockieren`, `blocca ${suffix}`
   ];
   const isUnblockText = text => UNBLOCK_PATTERNS.some(pattern => pattern.test(text));
   const containsHandle = (text, handle) => new RegExp(`@${handle}(?![a-z0-9_])`, 'i').test(text);

@@ -23,6 +23,7 @@ function setup(options = {}) {
   const close = w.close.bind(w);
   w.close = () => { observers.forEach(observer => observer.disconnect()); close(); };
   w.postMessage = data => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w }));
+  w.eval(fs.readFileSync('extension/settings.js', 'utf8'));
   w.eval(follow);
   w.eval(content);
   const send = users => w.postMessage({ channel: 'x-follower-count-v1', type: 'counts', users });
@@ -336,6 +337,7 @@ test('文章内页嵌套在 twitterArticleReadView 的顶部操作栏与底部�
   };
   try {
     win.postMessage = data => win.dispatchEvent(new win.MessageEvent('message', { data, origin: win.location.origin, source: win }));
+    win.eval(fs.readFileSync('extension/settings.js', 'utf8'));
     win.eval(follow);
     win.eval(content);
     const send = users => win.postMessage({ channel: 'x-follower-count-v1', type: 'counts', users });
@@ -826,3 +828,17 @@ for (const [action, label] of [['start', 'Follow @Alice'], ['unfollow', 'Unfollo
     } finally { f.w.close(); }
   });
 }
+
+for(const block of [false,true])test('Portuguese action for the matching account: '+(block?'block':'follow'),async t=>{
+  const f=setup();t.after(()=>f.w.close());
+  f.state.following=block;
+  await f.ready({following:block});
+  f.nativeMenu(block?'Bloquear @Alice':'Seguir @Alice',()=>{
+    if(block)f.w.document.body.insertAdjacentHTML('beforeend','<div role="alertdialog">Confirm</div>');
+    else f.state.following=true;
+  });
+  if(block)await f.w.xpandmaxFollow.block({button:f.article.querySelector('[data-xfc-block]'),
+    details:f.article.querySelector('[data-xfc-inline-profile]'),handle:'alice',getProfile:()=>f.state});
+  else await f.start();
+  assert.equal(f.clicks(),1);
+});

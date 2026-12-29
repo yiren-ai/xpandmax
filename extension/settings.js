@@ -1,5 +1,18 @@
 (() => {
   'use strict';
+  // All page scripts use the same account, including before storage loads.
+  const reserved = new Set(['home','explore','notifications','messages','i','search','settings','compose',
+    'tos','privacy','hashtag','lists','bookmarks','communities','jobs','premium','login','logout','signup','intent','calls']);
+  globalThis.xpandmaxViewerHandle = () => {
+    const handle = link => link.getAttribute('href')?.match(/^\/([a-zA-Z0-9_]{1,15})\/?$/)?.[1].toLowerCase();
+    const known = document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]');
+    if (known.length) return known.length === 1 ? handle(known[0]) || '' : '';
+    const navs = [...document.querySelectorAll('nav')].filter(nav => nav.querySelector('a[href="/home"]'));
+    if (navs.length !== 1) return '';
+    const candidates = [...navs[0].querySelectorAll('a[href]')].map(handle).filter(h => h && !reserved.has(h));
+    return candidates.length === 1 ? candidates[0] : '';
+  };
+
   const defaults = {
     extensionEnabled: true,
     showAuthorProfile: true,

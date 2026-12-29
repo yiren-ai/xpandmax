@@ -105,6 +105,7 @@ export async function checkLegacyPicker(context, check) {
   }, { viewerId, memberId, listId });
   const profile = page.locator('[data-xfc-context="profile"]');
   await page.waitForFunction(() => document.querySelector('[data-xfc-context="profile"]')?.title.includes('VIP'));
+  assert.equal(await profile.evaluate(el=>getComputedStyle(el).marginBottom),'12px');
   for (scenario of [
     { name: 'profile-add', profile: true, slow: true },
     { name: 'post-remove' },

@@ -943,3 +943,12 @@ test('manual full-page list actions sync only the target from the X list route',
   sendLists({ ...ack, userId: '555' });
   assert.equal(api.isMember('alice'), true);
 });
+
+for (const label of ['從列表加入/移除','リストから追加/削除','리스트에서 추가/제거하기','Agregar a/eliminar de Listas',
+  'Ajouter aux/retirer des listes','Einfügen in/Entfernen aus Listen','Aggiungi alle liste o rimuovi','Adicionar/remover das Listas']) {
+  test('localized list action: '+label, async t=>{
+    const result=await webList(t,{label,mode:'page'});
+    assert.equal(result.counts.open,1);
+    assert.equal(result.counts.save,0);
+  });
+}

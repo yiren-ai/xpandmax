@@ -54,10 +54,7 @@
     return output;
   }
 
-  function ownHandle() {
-    const href = document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]')?.getAttribute('href') || '';
-    return href.replace(/^\//, '').replace(/\/$/, '').toLowerCase();
-  }
+  const ownHandle = globalThis.xpandmaxViewerHandle || (() => '');
 
   function pageContext() {
     const parts = location.pathname.split('/').filter(Boolean);

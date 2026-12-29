@@ -1,6 +1,50 @@
 (() => {
   'use strict';
   const CHANNEL = 'x-follower-count-v1';
+  // On x-web the site's title observer continuously compares document.title
+  // to its own unread prefix. Keep that logical value in the page world only.
+  // The browser and isolated world see the actual, cleaned title element.
+  const title = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
+  let logical, displayed;
+  let lastDirect = '', directAt = -Infinity;
+  function readTitle() {
+    const actual = title.get.call(document);
+    return actual === displayed ? logical : actual;
+  }
+  function writeTitle(value) {
+    const raw = String(value);
+    const clean = raw.replace(/^\(\d+\+?\)\s+/, '');
+    if (title.get.call(document) !== clean) title.set.call(document, clean);
+    displayed = title.get.call(document);
+    logical = raw.slice(0, raw.length - clean.length) + displayed;
+  }
+  window.addEventListener('xpandmax:sync-title', event => {
+    const own = Object.getOwnPropertyDescriptor(document, 'title');
+    if (!title?.get || !title.set || (own && (own.get !== readTitle || own.set !== writeTitle))) return;
+    if (document.documentElement?.dataset.xfcHideNotificationCount !== 'true') {
+      if (!own) return;
+      const restore = readTitle();
+      delete document.title;
+      if (document.title !== restore) document.title = restore;
+      displayed = logical = undefined;
+      lastDirect = '';
+      return;
+    }
+    if (!own) {
+      if (document.getElementById('react-root') || !document.querySelector('[data-slot^="xds-"],ul[data-virtualized]')) return;
+      Object.defineProperty(document, 'title', { configurable: true, get: readTitle, set: writeTitle });
+    }
+    const raw = title.get.call(document);
+    // Another tool may write <title> directly. Don't battle repeated
+    // identical writes, even though the isolated observer already defers.
+    if (/^\(\d+\+?\)\s+/.test(raw) && (raw !== lastDirect || performance.now() - directAt > 1500)) {
+      writeTitle(raw);
+      lastDirect = raw;
+      directAt = performance.now();
+    }
+    event.preventDefault();
+  });
+
   const MAX_USERS = 5000;
   const users = new Map();
   // Arrival order is not request order. Keep provenance local; SSR predates
@@ -249,8 +293,11 @@
         promoted = inherited || Object.hasOwn(node, 'promotedMetadata')
           || Object.hasOwn(node, 'promoted_metadata') || /^promoted-/.test(node.entryId || node.entry_id || '');
         const id = node.rest_id ?? node.legacy?.id_str;
-        if (node.__typename === 'Tweet' && (node.details || node.views || node.legacy)) postCandidates++;
-        if ((node.__typename === 'Tweet' || (node.legacy?.created_at && !node.legacy.screen_name) || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
+        // A nested reference is not an observation, even when it carries legacy metadata.
+        const reference = !promoted && !Object.hasOwn(node, 'views') && node.details?.created_at_ms == null
+          && node.legacy?.created_at == null && node.created_at == null;
+        if (!reference && !promoted && node.__typename === 'Tweet') postCandidates++;
+        if (!reference && (node.__typename === 'Tweet' || (node.legacy?.created_at && !node.legacy.screen_name) || node.details?.created_at_ms != null) && /^\d{1,25}$/.test(id || '')) {
           const raw = node.views?.count;
           const views = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
           const createdAt = postTime(node);

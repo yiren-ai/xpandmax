@@ -2,6 +2,7 @@
 import { checkDirectLoads } from '../tests/browser/direct-load.mjs';
 import { checkAccuracy } from '../tests/browser/accuracy.mjs';
 import { checkPopupHealth } from '../tests/browser/health.mjs';
+import { checkHomeTabs } from '../tests/browser/home-tabs.mjs';
 import { checkLocalized } from '../tests/browser/localized.mjs';
 import { checkUnread } from '../tests/browser/unread.mjs';
 import { checkLegacyPicker } from '../tests/browser/legacy-special.mjs';
@@ -124,6 +125,7 @@ try {
     });
     await checkAccuracy(context, check);
     await checkPopupHealth(context, check, id, output);
+    await checkHomeTabs(context, check);
     await checkLocalized(context, check);
     await checkUnread(context, check);
     await checkDirectLoads(context, check);

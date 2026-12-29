@@ -872,10 +872,17 @@
   -webkit-line-clamp: 8 !important;
   overflow: hidden !important;
 }
-[role="group"]:has(> [data-xfc-views]) {
+:is([role="group"], [data-xfc-bar]):has(> [data-xfc-views]) {
   container: xfc-actions / inline-size;
   flex-wrap: wrap;
   row-gap: 6px;
+}
+/* X web centers 36px buttons in a fixed 20px strip. Keep the native
+   centerline when the strip becomes a wrapping container. */
+:is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):has(> [data-xfc-views]) {
+  position: relative;
+  height: auto !important;
+  margin-block: -8px;
 }
 [data-xfc-views] {
   display: inline-flex;
@@ -908,11 +915,34 @@
     flex-basis: 100%;
     margin-inline-end: 0;
   }
-  [role="group"] > [data-engagement-action],
-  [role="group"] > :has(> button[data-testid]) { flex-basis: auto !important; }
+  :is([role="group"], [data-xfc-bar]) > :has(> button[data-testid]) { flex-basis: auto !important; }
   [data-xfc-follow-slot] {
     flex: 0 0 auto !important;
     margin-inline-start: 8px;
+  }
+  /* Let X keep its own line, with views and follow above it. */
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-views] {
+    box-sizing: border-box;
+    margin-block-start: 8px;
+    padding-inline: 8px 48px;
+    /* Break before X's zero-min-width flex items, then shrink to fit. */
+    flex: 0 1 calc(100% + 1px);
+  }
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]) > [data-xfc-follow-slot] {
+    position: absolute;
+    inset-inline-end: 14px;
+    top: 7px;
+    margin: 0;
+  }
+}
+@media (width < 512px) {
+  :is([role="group"], [data-xfc-bar]):has(> [data-engagement-action]):not(:has(> [data-xfc-views])) > [data-xfc-follow-slot] {
+    display: none !important;
+  }
+}
+@media (max-width: 360px) {
+  article:has([data-engagement-action="like"]) :is([data-xfc-not-interested], [data-xfc-block]) {
+    display: none !important;
   }
 }
 [data-xfc-velocity-row] {

@@ -221,7 +221,7 @@
       }
     }
     for (const like of likes) {
-      const bar = like.parentElement.closest('[role="group"]');
+      const bar = globalThis.xpandmaxActionBar ? globalThis.xpandmaxActionBar(like) : like.parentElement.closest('[role="group"]');
       if (!bar || bar.closest('article') !== article || article.contains(like.closest('[role="link"]'))
         || bar.querySelector('a[href*="/analytics"], [data-testid="viewCount"], [data-engagement-action="views"]')) continue;
       // The web client labels the native view counter as a generic action.

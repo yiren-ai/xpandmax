@@ -198,7 +198,7 @@
 
   function shareTrigger(target) {
     const button = target instanceof Element ? target.closest('button[aria-haspopup="menu"]') : null;
-    const group = button?.closest('[role="group"]');
+    const group = globalThis.xpandmaxActionBar ? globalThis.xpandmaxActionBar(button) : button?.closest('[role="group"]');
     const article = group?.closest('article');
     if (!article || /retweet/i.test(button.getAttribute('data-testid') || '')) return null;
     const action = button.closest('[data-engagement-action]');

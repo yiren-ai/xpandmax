@@ -952,3 +952,67 @@ for (const label of ['從列表加入/移除','リストから追加/削除','�
     assert.equal(result.counts.save,0);
   });
 }
+
+const bottomNav='<nav><a href="/home"></a><a href="/explore"></a><a href="/notifications"></a><a href="/i/chat"></a></nav>';
+const avatar=name=>'<button><img alt="@'+name+'"></button>';
+const narrowRow='<article><div class="@container/post"><div id="p-author"><a href="/writer">Writer</a></div><a id="p-time" href="/writer/status/7">1h</a><button aria-label="More">...</button></div></article>';
+
+test('narrow account from header survives bottom bar removal, wide navigation takes precedence',async t=>{
+  const {w,sendCounts}=setupPage({html:bottomNav+'<main><header>'+avatar('owner')+'</header>'+narrowRow+'</main>'});
+  t.after(()=>w.close());const doc=w.document;
+  sendCounts([{handle:'writer',count:7,following:true}]);await tick(55);
+  const controls=()=>doc.querySelectorAll('[data-xfc-special-follow],[data-xfc-follow],[data-xfc-block]').length;
+  assert.equal(w.xpandmaxViewerHandle(),'owner');assert.equal(controls(),3);
+  doc.querySelector('nav').remove();doc.querySelector('header').remove();await tick(55);
+  assert.equal(w.xpandmaxViewerHandle(),'');assert.equal(w.xpandmaxOwnHandle(),'owner');assert.equal(controls(),3);
+  doc.body.insertAdjacentHTML('afterbegin','<nav><a href="/home"></a><a href="/writer"></a></nav>');
+  await tick(50);assert.equal(w.xpandmaxOwnHandle(),'writer');assert.equal(controls(),0);
+  doc.querySelector('nav').remove();
+  assert.equal(w.xpandmaxOwnHandle(),'');
+});
+
+test('remembered account is display-only, never a narrow binding identity',async t=>{
+  const {w,sendLists}=setupPage({html:bottomNav+'<main></main>',saved:{specialFollowState:{lastViewerHandle:'remembered',accounts:{}}}});
+  t.after(()=>w.close());
+  const item={id:'654',name:'VIP',mode:'Private',pinned:true};
+  assert.equal(w.xpandmaxViewerHandle(),'');
+  assert.equal(w.xpandmaxOwnHandle(),'remembered');
+  w.xpandmaxSpecialFollow.bindList(item);
+  assert.equal(w.xpandmaxSpecialFollow.getBoundList(),null);
+  sendLists({kind:'pinned',lists:[item]});await tick();
+  assert.equal(w.xpandmaxSpecialFollow.getBoundList(),null);
+  const nav=w.document.querySelector('nav');
+  nav.insertAdjacentHTML('beforeend','<a href="/one"></a><a href="/two"></a>');
+  assert.equal(w.xpandmaxOwnHandle(),'');
+  nav.innerHTML='<a href="/home" data-testid="AppTabBar_Home_Link"></a><a href="/notifications"></a>';
+  assert.equal(w.xpandmaxOwnHandle(),'');
+});
+
+test('narrow avatar must identify one account outside other UI',t=>{
+  const {w}=setupPage({html:bottomNav+'<main><header>'+avatar('demo')+
+    ['nav','a','article','aside'].map(tag=>'<'+tag+'>'+avatar('other')+'</'+tag+'>').join('')+
+    '<div role="dialog">'+avatar('other')+'</div></header></main>'});
+  t.after(()=>w.close());
+  assert.equal(w.xpandmaxViewerHandle(),'demo');
+  w.document.querySelector('main header').insertAdjacentHTML('beforeend',avatar('second'));
+  assert.equal(w.xpandmaxViewerHandle(),'');
+  assert.equal(w.xpandmaxOwnHandle(),'');
+});
+
+test('narrow profile needs a known viewer and cannot bind using tab history',async t=>{
+  const {w}=setupPage({url:'https://x.com/writer',html:bottomNav+
+    '<main><section><div><button data-slot="xds-menu-trigger" aria-haspopup="menu">…</button></div>'+
+    '<div><h1>Writer</h1><span dir="ltr">@writer</span><div><a href="/writer/followers">Followers</a></div></div></section></main>'});
+  t.after(()=>w.close());
+  const api=w.xpandmaxSpecialFollow;
+  assert.equal(api.profileTrigger('writer'),null);
+  w.history.pushState({},'','/home');
+  w.document.querySelector('main').insertAdjacentHTML('afterbegin','<header>'+avatar('owner')+'</header>');
+  assert.equal(w.xpandmaxViewerHandle(),'owner');
+  w.document.querySelector('header').remove();
+  w.history.pushState({},'','/writer');
+  assert.equal(w.xpandmaxViewerHandle(),'');
+  assert.ok(api.profileTrigger('writer'));
+  api.bindList({id:'321',name:'VIP',mode:'Private'});
+  assert.equal(api.getBoundList(),null);
+});

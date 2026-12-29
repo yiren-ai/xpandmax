@@ -356,3 +356,49 @@ test('弹窗只确认当前页设置脚本是否在线，未连接时提醒保�
     } finally { popup.window.close(); page.window.close(); }
   }
 });
+
+for(const enabled of [true,false]) test('restore page switches after hydration, master='+enabled,async t=>{
+  const {w}=setupSettings({extensionEnabled:enabled});
+  t.after(()=>w.close());
+  const el=w.document.documentElement;
+  const keys=el.getAttributeNames().filter(k=>k.startsWith('data-xfc-'));
+  const before=keys.map(k=>el.getAttribute(k));
+  for(const k of keys)el.removeAttribute(k);
+  w.document.title='(17) Updated';
+  await new Promise(resolve=>setTimeout(resolve,180));
+  assert.deepEqual(keys.map(k=>el.getAttribute(k)),before);
+  assert.equal(w.document.title,enabled?'Updated':'(17) Updated');
+});
+
+test('repeated removal cannot spin forever',async t=>{
+  const {w}=setupSettings();t.after(()=>w.close());
+  const root=w.document.documentElement;
+  let restores=0;
+  const other=new w.MutationObserver(()=>{
+    if(root.hasAttribute('data-xfc-enabled')&&++restores<50)root.removeAttribute('data-xfc-enabled');
+  });
+  other.observe(root,{attributes:true,attributeFilter:['data-xfc-enabled']});
+  root.removeAttribute('data-xfc-enabled');
+  await new Promise(resolve=>setTimeout(resolve,50));
+  other.disconnect();
+  assert.equal(restores,20);
+});
+
+test('unmarked bars stay inside one post, away from media, body and quote buttons',t=>{
+  const {w}=setupSettings();t.after(()=>w.close());
+  w.document.querySelector('main').innerHTML='<article><div id="bar">'+
+    '<div data-engagement-action="like"><button id="like"></button></div>'+
+    '<div><button data-engagement-action="share" id="share"></button></div>'+
+    '<div data-engagement-action="media"><button id="media"></button></div>'+
+    '<div id="r-text"><button data-engagement-action="share" id="text"></button></div>'+
+    '<div role="link"><button data-engagement-action="share" id="quote"></button></div>'+
+    '<article><button data-engagement-action="share" id="nested"></button></article></div></article>';
+  const el=id=>w.document.getElementById(id);
+  for(const id of ['media','text','quote','nested'])assert.equal(w.xpandmaxActionBar(el(id)),null,id);
+  assert.equal(el('bar').hasAttribute('data-xfc-bar'),false);
+  for(const role of [false,true]){
+    if(role)el('bar').role='group';
+    for(const id of ['like','share'])assert.equal(w.xpandmaxActionBar(el(id)),el('bar'));
+    for(const id of ['media','text','quote','nested'])assert.equal(w.xpandmaxActionBar(el(id)),null,id);
+  }
+});

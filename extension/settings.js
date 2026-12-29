@@ -3,14 +3,66 @@
   // All page scripts use the same account, including before storage loads.
   const reserved = new Set(['home','explore','notifications','messages','i','search','settings','compose',
     'tos','privacy','hashtag','lists','bookmarks','communities','jobs','premium','login','logout','signup','intent','calls']);
-  globalThis.xpandmaxViewerHandle = () => {
-    const handle = link => link.getAttribute('href')?.match(/^\/([a-zA-Z0-9_]{1,15})\/?$/)?.[1].toLowerCase();
+  let narrow = false;
+  let tabViewer = '';
+  let ambiguous = false;
+
+  function visibleViewer() {
+    const handle = link => link.getAttribute('href')?.match(/^\/(\w{1,15})\/?$/)?.[1].toLowerCase();
     const known = document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"]');
-    if (known.length) return known.length === 1 ? handle(known[0]) || '' : '';
+    if (known.length) {
+      narrow = false;
+      return known.length === 1 ? handle(known[0]) || '' : '';
+    }
     const navs = [...document.querySelectorAll('nav')].filter(nav => nav.querySelector('a[href="/home"]'));
-    if (navs.length !== 1) return '';
-    const candidates = [...navs[0].querySelectorAll('a[href]')].map(handle).filter(h => h && !reserved.has(h));
-    return candidates.length === 1 ? candidates[0] : '';
+    // Scrolling down unmounts the entire bottom bar. Absence alone
+    // neither establishes a narrow layout nor switches one back to wide.
+    if (navs.length) {
+      narrow = false;
+      if (navs.length !== 1) return '';
+      const nav = navs[0];
+      const candidates = [...nav.querySelectorAll('a[href]')].map(handle).filter(h => h && !reserved.has(h));
+      if (candidates.length) return candidates.length === 1 ? candidates[0] : '';
+      narrow = !!nav.querySelector('a[href="/notifications"]') && !nav.matches('[data-testid]') && !nav.querySelector('[data-testid]');
+    }
+    if (!narrow) return '';
+    const names = new Set();
+    for (const image of document.querySelectorAll('main header button img[alt^="@"]')) {
+      if (image.closest('article, aside, nav, a, [role="dialog"], [role="alertdialog"]')) continue;
+      const name = image.alt.match(/^@(\w{1,15})$/)?.[1];
+      if (name) names.add(name.toLowerCase());
+    }
+    ambiguous = names.size > 1;
+    return names.size === 1 ? [...names][0] : '';
+  }
+
+  // A remembered handle is a hint for rendering, not proof of list ownership.
+  globalThis.xpandmaxViewerHandle = () => {
+    const current = visibleViewer();
+    if (current) tabViewer = current;
+    return current;
+  };
+  globalThis.xpandmaxOwnHandle = () => globalThis.xpandmaxViewerHandle()
+    || (narrow && !ambiguous ? tabViewer || globalThis.xpandmaxSpecialFollow?.lastViewer?.() || '' : '');
+
+  // Zero-interaction posts have no group role. Stay within the current
+  // post and require a direct like slot even for a deeply wrapped share.
+  globalThis.xpandmaxActionBar = button => {
+    const article = button?.closest('article');
+    if (!article) return null;
+    const boundary = button.closest('[role="link"], [id$="-text"], [data-testid="tweetText"], div[lang], [data-slot="embedded-tweet-frame"]');
+    if ((boundary && article.contains(boundary)) || article.closest('[data-slot="embedded-tweet-frame"]')) return null;
+    const action = button.closest('[data-engagement-action]');
+    if (action && !action.matches('[data-engagement-action="like"], [data-engagement-action="share"]')) return null;
+    const group = button.closest('[role="group"]');
+    if (group && group.closest('article') === article) return group;
+    if (!action || !article.contains(action)) return null;
+    for (let bar = action.parentElement; bar && bar !== article; bar = bar.parentElement) {
+      if (!bar.querySelector(':scope > [data-engagement-action="like"]')) continue;
+      if (!bar.hasAttribute('data-xfc-bar')) bar.setAttribute('data-xfc-bar', '');
+      return bar;
+    }
+    return null;
   };
 
   const defaults = {
@@ -111,11 +163,31 @@
   document.addEventListener('DOMContentLoaded', () => {
     if (settingsReady && active('hideNotificationCount') && document.querySelector('[data-slot^="xds-"],ul[data-virtualized]')) syncTitle();
   }, { once:true });
-  apply();
+  // React can discard all attributes during hydration. Restore the current
+  // settings, with a document-wide limit if another script keeps erasing them.
+  let repairs = 0;
+  let watchedRoot;
+  const marks = new MutationObserver(() => {
+    if (watchedRoot?.hasAttribute('data-xfc-enabled') || repairs >= 20) return;
+    repairs++;
+    if (repairs === 20) marks.disconnect();
+    apply();
+  });
+  function watchRoot() {
+    const root = document.documentElement;
+    if (!root || watchedRoot === root || repairs >= 20) return;
+    if (watchedRoot) repairs++;
+    watchedRoot = root;
+    marks.disconnect();
+    apply();
+    if (repairs < 20) marks.observe(root, { attributes: true, attributeFilter: ['data-xfc-enabled'] });
+  }
+  new MutationObserver(watchRoot).observe(document, { childList: true });
+  watchRoot();
   let titleObserved = observeTitle();
   if (!document.documentElement || !titleObserved) {
     const observer = new MutationObserver(() => {
-      if (document.documentElement) apply();
+      watchRoot();
       if (!titleObserved) titleObserved = observeTitle();
       if (document.documentElement && titleObserved) observer.disconnect();
     });

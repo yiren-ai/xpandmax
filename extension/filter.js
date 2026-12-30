@@ -14,6 +14,7 @@
   let allowlist = new Set();
   let scheduled = false;
   let paced = null;
+  let hasFiltered = false;
   const changedSinceLoad = new Set();
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
@@ -102,6 +103,7 @@
       }
     }
     for (const article of document.querySelectorAll(`[${FILTERED}]`)) if (!live.has(article)) article.removeAttribute(FILTERED);
+    hasFiltered = live.size > 0;
   }
 
   window.addEventListener('message', event => {
@@ -132,10 +134,27 @@
     if (updated) schedule();
   });
 
-  const watching = () => (enabled && powered()) || Boolean(document.querySelector(`[${FILTERED}]`));
-  const observer = new MutationObserver(() => { if (watching()) schedule(true); });
+  const watching = () => (enabled && powered()) || hasFiltered;
+  const addedHasStaleFiltered = mutations => mutations.some(mutation => {
+    for (const node of mutation.addedNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node.hasAttribute(FILTERED) || node.querySelector(`[${FILTERED}]`)) return true;
+    }
+    return false;
+  });
+  const observer = new MutationObserver(mutations => {
+    if (watching()) {
+      schedule(true);
+    } else if (addedHasStaleFiltered(mutations)) {
+      hasFiltered = true;
+      schedule(true);
+    }
+  });
   observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'id', 'data-href'] });
-  paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0 && watching()) || null;
+  paced = globalThis.xpandmaxPace?.(render, () => {
+    const records = observer.takeRecords();
+    return records.length > 0 && (watching() || addedHasStaleFiltered(records));
+  }) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);

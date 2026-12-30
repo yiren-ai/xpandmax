@@ -20,6 +20,7 @@
   const watched = new WeakSet();
   let scheduled = false;
   let paced = null;
+  let hasArticleUi = false;
   const powered = () => document.documentElement?.getAttribute('data-xfc-enabled') !== 'false';
 
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(items => {
@@ -136,6 +137,7 @@
       enabled.clear();
       for (const bar of document.querySelectorAll(`[${BAR}]`)) bar.remove();
       for (const unit of document.querySelectorAll(`[${MARK}]`)) setMark(unit, false);
+      hasArticleUi = false;
       return;
     }
     const api = window.xpandmaxTranslations;
@@ -182,6 +184,7 @@
       }
       syncBar(view, title, progress);
     }
+    hasArticleUi = views.size > 0 || Boolean(document.querySelector(`[${BAR}], [${MARK}]`));
   }
 
   document.addEventListener('click', event => {
@@ -202,11 +205,13 @@
   }, true);
   window.addEventListener('xpandmax:translation', schedule);
   window.addEventListener('xpandmax:power', schedule);
+  const hasArticleContext = () => hasArticleUi || Boolean(document.querySelector(`${VIEW}, ${WEB_TITLE}`));
   const mutationObserver = new MutationObserver(changes => {
+    if (!hasArticleContext()) return;
     const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
     schedule(!themeChanged);
   });
   mutationObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-theme'] });
-  paced = globalThis.xpandmaxPace?.(render, () => mutationObserver.takeRecords().length > 0) || null;
+  paced = globalThis.xpandmaxPace?.(render, () => mutationObserver.takeRecords().length > 0 && hasArticleContext()) || null;
   schedule();
 })();

@@ -274,7 +274,7 @@
       used.add(views);
     }
   }
-  function render() {
+  function render(frameTs) {
     scheduled = false;
     const now = Date.now();
     const previous = globalThis.xpandmaxWorkingSet?.posts;
@@ -290,14 +290,16 @@
     const usedGroups = new Set();
     const usedRows = new Set();
     const usedViews = new Set();
+    // Phase 1 (Read): gather author layout & computed styles before writing DOM.
     const theme = pageTheme();
     const enabled = settings.showTweetVelocity && powered();
-    const scope = enabled && globalThis.xpandmaxWindow?.();
-    const inferred = enabled && globalThis.xpandmaxFallbackAuthors?.(scope);
+    const scope = enabled && globalThis.xpandmaxWindow?.(frameTs);
+    const inferred = enabled && globalThis.xpandmaxFallbackAuthors?.(scope, frameTs);
     const working = globalThis.xpandmaxWorkingSet;
     working?.posts.clear();
     const authors = enabled ? [...document.querySelectorAll(AUTHOR)] : [];
     if (inferred) authors.push(...inferred.extra.keys());
+    const entries = [];
     for (const author of authors) {
       try {
         if (scope && !scope.has(author.closest('article'))) continue;
@@ -308,7 +310,6 @@
         if (!record || !record.valid) continue;
         const handle = inferred?.extra.get(author);
         if (handle && record.authorHandle && record.authorHandle !== handle) continue;
-        renderViews(author, record, theme, usedViews, fallback);
         const followers = resolveFollowers(record, author, now);
         const time = author.querySelector('time');
         const webTime = fallback?.link && fallback.row.contains(fallback.link) ? fallback.link : null;
@@ -316,19 +317,30 @@
         let placement = 'inline';
         let mountParent = null;
         let mountAfter = null;
+        let handleRow = null;
         if (timestamp) {
           mountAfter = timestamp;
         } else {
-          const handleRow = findHandleRow(author);
+          handleRow = findHandleRow(author);
           if (handleRow) {
             placement = 'detail-inline';
             mountParent = handleRow;
-            if (!handleRow.hasAttribute('data-xfc-velocity-row')) handleRow.setAttribute('data-xfc-velocity-row', '');
-            usedRows.add(handleRow);
           } else {
             placement = getComputedStyle(author).flexDirection === 'column' ? 'stacked' : 'inline';
             mountParent = author;
           }
+        }
+        entries.push({ author, record, fallback, handle, followers, webTime, placement, mountParent, mountAfter, handleRow });
+      } catch { /* A recycled or malformed row must not stop the next one. */ }
+    }
+
+    // Phase 2 (Write): mutate DOM without interleaved getComputedStyle calls.
+    for (const { author, record, fallback, handle, followers, webTime, placement, mountParent, mountAfter, handleRow } of entries) {
+      try {
+        renderViews(author, record, theme, usedViews, fallback);
+        if (handleRow) {
+          if (!handleRow.hasAttribute('data-xfc-velocity-row')) handleRow.setAttribute('data-xfc-velocity-row', '');
+          usedRows.add(handleRow);
         }
         let group = webTime ? webTime.nextElementSibling
           : [...author.querySelectorAll('[data-xfc-velocity-group]')].find(node =>
@@ -448,15 +460,24 @@
       schedule();
     }
   });
+  const relevant = mutations => mutations.some(mutation =>
+    !mutation.target.parentElement?.closest('[data-xfc-preview]')
+    && !mutation.target.closest?.('[data-xfc-preview]')
+    && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
+    && !mutation.target.closest?.('[data-xfc-special-toast]')
+  );
   const observer = new MutationObserver(changes => {
-    const themeChanged = changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme');
-    schedule(!themeChanged);
+    if (changes.some(m => m.target === document.documentElement && m.attributeName === 'data-theme')) {
+      schedule();
+    } else if (relevant(changes)) {
+      schedule(true);
+    }
   });
   observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'datetime', 'data-theme'] });
-  paced = globalThis.xpandmaxPace?.(render, () => observer.takeRecords().length > 0) || null;
+  paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('xpandmax:power', schedule);
-  window.addEventListener('scroll', () => { if (document.getElementsByTagName('article').length > 48) schedule(true); }, true);
+  window.addEventListener('scroll', () => { if (document.getElementsByTagName('article').length > 48) schedule(true); }, { capture: true, passive: true });
   setInterval(schedule, 30000);
   window.postMessage({ channel: CHANNEL, type: 'ready' }, location.origin);
   schedule();

@@ -21,10 +21,52 @@
   const TTL = 30 * 60 * 1000;
   let scheduled = false;
   let paced = null;
+  let fallbackCache = null;
+  let fallbackCacheTimer = 0;
+  const nearProfiles = new WeakSet();
+  const observedProfiles = new Set();
+  const profileObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver(entries => {
+      let becameNear = false;
+      for (const entry of entries) {
+        if (!entry.target.isConnected) {
+          profileObserver.unobserve(entry.target);
+          observedProfiles.delete(entry.target);
+          nearProfiles.delete(entry.target);
+          continue;
+        }
+        if (entry.isIntersecting) {
+          if (!nearProfiles.has(entry.target)) {
+            nearProfiles.add(entry.target);
+            becameNear = true;
+          }
+        } else {
+          nearProfiles.delete(entry.target);
+        }
+      }
+      if (becameNear) schedule(true);
+    }, { rootMargin: '0px 0px 300px 0px' })
+    : null;
   let preview;
   let previewAnchor;
   let expandedProfile = null;
   let pendingUnfollowConfirm = null;
+
+  function clearFallbackCache() {
+    if (fallbackCacheTimer) {
+      clearTimeout(fallbackCacheTimer);
+      fallbackCacheTimer = 0;
+    }
+    fallbackCache = null;
+  }
+
+  function setAttr(el, name, value) {
+    if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  }
+
+  function setData(el, key, value) {
+    if (el.dataset[key] !== value) el.dataset[key] = value;
+  }
 
   function clearUnfollowConfirm(shouldSchedule = false) {
     if (!pendingUnfollowConfirm) return;
@@ -112,6 +154,7 @@
   }
 
   function hidePreview() {
+    if (!previewAnchor && (!preview || preview.hidden)) return;
     previewAnchor?.removeAttribute('aria-describedby');
     previewAnchor = null;
     if (preview) preview.hidden = true;
@@ -321,10 +364,14 @@
 
   // X can omit the author test ID. Require a timestamp permalink and a matching
   // profile link in the same post. Never infer an author from body mentions.
-  function fallbackAuthors(scope) {
+  function fallbackAuthors(scope, frameTs, articles) {
+    const canCache = typeof frameTs === 'number' && frameTs > 0;
+    if (canCache && fallbackCache && fallbackCache.frameTs === frameTs && fallbackCache.scope === scope) {
+      return fallbackCache.result;
+    }
     const primary = new Map();
     const extra = new Map();
-    for (const article of scope || document.querySelectorAll('article')) {
+    for (const article of scope || articles || document.querySelectorAll('article')) {
       try {
         const own = node => node.closest('article') === article
           && !article.contains(node.closest('[role="link"], [data-testid="tweetText"], [data-xfc-inline-profile]'));
@@ -386,7 +433,12 @@
         if (handle) { extra.set(node, handle); break; }
       }
     }
-    return { primary, extra };
+    const result = { primary, extra };
+    if (canCache) {
+      fallbackCache = { frameTs, scope, result };
+      if (!fallbackCacheTimer) fallbackCacheTimer = setTimeout(clearFallbackCache, 0);
+    }
+    return result;
   }
   // velocity.js runs in the same isolated world, independently of the profile toggle.
   globalThis.xpandmaxFallbackAuthors = fallbackAuthors;
@@ -808,15 +860,19 @@
     dossier.hidden = dossier.children.length === 0;
   }
 
-  function render() {
+  function render(frameTs) {
     scheduled = false;
     const enabled = document.documentElement?.getAttribute('data-xfc-show-author-profile') !== 'false';
     const showBio = document.documentElement?.getAttribute('data-xfc-show-author-bio') !== 'false';
+    // Phase 1 (Read): gather DOM references and computed styles before mutating the DOM.
     const theme = pageTheme();
     const now = Date.now();
     const targets = [];
-    const scope = globalThis.xpandmaxWindow?.();
-    const inferred = fallbackAuthors(scope);
+    const articles = globalThis.xpandmaxArticles ? globalThis.xpandmaxArticles(frameTs) : [...document.querySelectorAll('article')];
+    const scope = globalThis.xpandmaxWindow ? globalThis.xpandmaxWindow(frameTs) : null;
+    const activeArticles = scope || articles;
+    const inferred = fallbackAuthors(scope, frameTs, articles);
+    const ownHandle = viewer();
     const working = globalThis.xpandmaxWorkingSet;
     working?.users.clear();
     if (enabled) {
@@ -835,6 +891,48 @@
         targets.push({ root: header, handle, mode: 'append' });
       }
     }
+    const inlineMeta = new Map();
+    const hostFlexMap = new Map();
+    const fallbackNearMap = !profileObserver ? new Map() : null;
+    for (const profile of targets) {
+      if (profile.mode !== 'append') continue;
+      try {
+        const article = profile.root.closest('article');
+        if (!article) continue;
+        const post = inferred.primary.get(article);
+        const isQuote = post?.quote || Boolean(profile.root.closest('[role="link"]') && article.contains(profile.root.closest('[role="link"]')));
+        const row = post?.header === profile.root && post.row;
+        const host = row ? row.parentElement : resolveInlineHost(profile.root, article, isQuote);
+        if (!host) continue;
+        inlineMeta.set(profile, { article, post, isQuote, row, host });
+        if (host !== profile.root && !hostFlexMap.has(host)) {
+          const style = getComputedStyle(host);
+          hostFlexMap.set(host, style.display.includes('flex') && !style.flexDirection.startsWith('column'));
+        }
+        if (fallbackNearMap && !fallbackNearMap.has(host)) {
+          const existing = [...host.children].find(child => child.hasAttribute('data-xfc-inline-profile'));
+          const rect = (existing || host).getBoundingClientRect();
+          fallbackNearMap.set(host, rect.bottom >= 0 && rect.top < innerHeight + 300);
+        }
+      } catch { /* A recycled or malformed row must not stop the next one. */ }
+    }
+    const caretRowMap = new Map();
+    for (const article of activeArticles) {
+      try {
+        const post = inferred.primary.get(article);
+        const caret = primaryArticleCaret(article, post);
+        const parent = caret?.parentElement;
+        if (parent && !caretRowMap.has(parent)) {
+          caretRowMap.set(parent, getComputedStyle(parent).flexDirection.startsWith('row'));
+        }
+        const grand = parent?.parentElement;
+        if (grand && !caretRowMap.has(grand)) {
+          caretRowMap.set(grand, getComputedStyle(grand).flexDirection.startsWith('row'));
+        }
+      } catch { /* A recycled or malformed row must not stop the next one. */ }
+    }
+
+    // Phase 2 (Write): apply timeline DOM updates using pre-read layout styles (hover preview positioning runs separately when active).
     const liveBadges = new Set();
     const liveListMeta = new Set();
     const liveProfiles = new Set();
@@ -842,7 +940,6 @@
     const liveRows = new Set();
     const liveFollows = new Set();
     const liveFollowSlots = new Set();
-    const ownHandle = viewer();
     for (const profile of targets) {
       try {
         working?.users.add(profile.handle);
@@ -856,23 +953,23 @@
           || record.website || record.followedBy || record.affiliate || record.category
           || record.pinnedTweetId || record.parodyLabel
         );
-        const inline = profile.mode === 'append' && !!profile.root.closest('article');
-        if (inline) {
+        const meta = inlineMeta.get(profile);
+        if (meta) {
           if (!hasAnyData) continue;
-          const article = profile.root.closest('article');
-          const post = inferred.primary.get(article);
-          const isQuote = post?.quote || Boolean(profile.root.closest('[role="link"]') && article?.contains(profile.root.closest('[role="link"]')));
-          const row = post?.header === profile.root && post.row;
-          const host = row ? row.parentElement : resolveInlineHost(profile.root, article, isQuote);
+          const { article, post, isQuote, row, host } = meta;
           const details = part(host, 'data-xfc-inline-profile', 'div');
           if (row && row.nextElementSibling !== details) row.after(details);
+          if (profileObserver && !observedProfiles.has(details)) {
+            observedProfiles.add(details);
+            profileObserver.observe(details);
+          }
           if (details.dataset.xfcHandle !== profile.handle) {
             if (expandedProfile === details) expandedProfile = null;
             delete details.dataset.xfcShowOriginal;
           }
-          details.dataset.xfcHandle = profile.handle;
-          details.dataset.xfcTheme = theme;
-          details.dataset.xfcLayout = isQuote ? 'quote' : 'card';
+          setData(details, 'xfcHandle', profile.handle);
+          setData(details, 'xfcTheme', theme);
+          setData(details, 'xfcLayout', isQuote ? 'quote' : 'card');
 
           const hasDetails = Boolean(
             bio || location || record.website || joined
@@ -881,28 +978,28 @@
           );
           if (!hasDetails && expandedProfile === details) expandedProfile = null;
           const open = expandedProfile === details;
-          details.dataset.xfcOpen = String(open);
+          setData(details, 'xfcOpen', String(open));
           // 关闭信息流简介时，只有展开档案才请求翻译，避免为看不到的简介消耗翻译额度。
-          const rect = details.getBoundingClientRect();
-          const nearViewport = rect.bottom >= 0 && rect.top < innerHeight + 300;
-          const translation = bio && window.xpandmaxTranslations?.[nearViewport && (showBio || open) ? 'request' : 'inspect'](bio);
+          const nearViewport = profileObserver ? nearProfiles.has(details) : Boolean(fallbackNearMap?.get(host));
+          const translation = bio && window.xpandmaxTranslations?.[(nearViewport && showBio) || open ? 'request' : 'inspect'](bio);
           const translated = translation?.state === 'ready';
           const displayedBio = translated && details.dataset.xfcShowOriginal !== 'true' ? translation.text : bio;
 
           const inlineRow = part(details, 'data-xfc-inline-row', 'div');
           const countToggle = part(inlineRow, 'data-xfc-count-toggle', 'button');
-          countToggle.setAttribute('data-xfc-toggle', '');
-          countToggle.type = 'button';
-          countToggle.disabled = !hasDetails;
-          countToggle.setAttribute('aria-expanded', String(open));
+          setAttr(countToggle, 'data-xfc-toggle', '');
+          if (countToggle.type !== 'button') countToggle.type = 'button';
+          if (countToggle.disabled !== !hasDetails) countToggle.disabled = !hasDetails;
+          setAttr(countToggle, 'aria-expanded', String(open));
 
           const badge = part(countToggle, BADGE);
-          badge.dataset.xfcHandle = profile.handle;
-          badge.dataset.xfcState = known ? 'ready' : 'pending';
-          badge.dataset.xfcTheme = theme;
+          setData(badge, 'xfcHandle', profile.handle);
+          setData(badge, 'xfcState', known ? 'ready' : 'pending');
+          setData(badge, 'xfcTheme', theme);
           setText(part(badge, 'data-xfc-count'), known ? formatCount(record.count) : '—');
           setText(part(badge, 'data-xfc-count-label'), tr('粉丝', { n: record.count }));
-          badge.title = known ? tr('{n} 位粉丝', { n: record.count.toLocaleString('zh-CN') }) : tr('粉丝数暂缺');
+          const badgeTitle = known ? tr('{n} 位粉丝', { n: record.count.toLocaleString('zh-CN') }) : tr('粉丝数暂缺');
+          if (badge.title !== badgeTitle) badge.title = badgeTitle;
           liveBadges.add(badge);
 
           if (!isQuote && record.followingCount !== undefined) {
@@ -914,9 +1011,9 @@
           }
           const joinedNode = setOptionalPart(countToggle, 'data-xfc-joined', joined ? joined.short : '');
           if (joinedNode) {
-            if (joined.fresh) joinedNode.dataset.xfcFresh = 'true';
+            if (joined.fresh) setData(joinedNode, 'xfcFresh', 'true');
             else delete joinedNode.dataset.xfcFresh;
-            joinedNode.title = joined.full;
+            if (joinedNode.title !== joined.full) joinedNode.title = joined.full;
           }
           setOptionalPart(countToggle, 'data-xfc-location-inline', !isQuote && location ? location : '');
           const relationNode = setOptionalPart(
@@ -924,7 +1021,7 @@
             'data-xfc-relation',
             record.followedBy ? (record.following ? tr('互关') : tr('关注了你')) : ''
           );
-          if (relationNode) relationNode.dataset.xfcRelationKind = record.following ? 'mutual' : 'follows';
+          if (relationNode) setData(relationNode, 'xfcRelationKind', record.following ? 'mutual' : 'follows');
           setOptionalPart(countToggle, 'data-xfc-parody', !isQuote && record.parodyLabel ? formatParody(record.parodyLabel) : '');
           const showSpecialPill = !isQuote
             && window.xpandmaxSpecialFollow?.isFeatureEnabled?.()
@@ -952,14 +1049,14 @@
             } else {
               const configureFollow = button => {
                 const ui = resolveFollowPresentation(record, followState, button, profile.handle);
-                button.type = 'button';
-                button.dataset.xfcHandle = profile.handle;
-                button.dataset.xfcTheme = theme;
-                button.dataset.xfcFollowMode = ui.mode;
-                button.dataset.xfcFollowState = ui.state;
-                button.disabled = ui.disabled;
-                button.setAttribute('aria-label', ui.ariaLabel);
-                button.title = ui.title;
+                if (button.type !== 'button') button.type = 'button';
+                setData(button, 'xfcHandle', profile.handle);
+                setData(button, 'xfcTheme', theme);
+                setData(button, 'xfcFollowMode', ui.mode);
+                setData(button, 'xfcFollowState', ui.state);
+                if (button.disabled !== ui.disabled) button.disabled = ui.disabled;
+                setAttr(button, 'aria-label', ui.ariaLabel);
+                if (button.title !== ui.title) button.title = ui.title;
                 return ui;
               };
               if (likeSlots.length) {
@@ -979,9 +1076,9 @@
                     button.setAttribute('data-xfc-follow', '');
                   }
                   const ui = configureFollow(button);
-                  button.dataset.xfcPlacement = 'actionbar';
+                  setData(button, 'xfcPlacement', 'actionbar');
                   const iconWrap = part(button, 'data-xfc-follow-icon');
-                  iconWrap.setAttribute('aria-hidden', 'true');
+                  setAttr(iconWrap, 'aria-hidden', 'true');
                   syncFollowIcon(iconWrap, ui.defaultIcon, ui.hoverIcon, 18.75);
                   setText(part(button, 'data-xfc-follow-label'), ui.label);
                   if (button.parentElement !== slot) slot.append(button);
@@ -995,7 +1092,7 @@
                   button.setAttribute('data-xfc-follow', '');
                 }
                 const ui = configureFollow(button);
-                button.dataset.xfcPlacement = 'inline';
+                setData(button, 'xfcPlacement', 'inline');
                 button.querySelector('[data-xfc-follow-icon]')?.remove();
                 setText(part(button, 'data-xfc-follow-label'), ui.label);
                 if (button.parentElement !== inlineRow) inlineRow.append(button);
@@ -1009,70 +1106,74 @@
             inlineRow.querySelector('[data-xfc-expand-toggle]')?.remove();
             details.querySelector('[data-xfc-bio-row]')?.remove();
             const toggle = part(inlineRow, 'data-xfc-summary-toggle', 'button');
-            toggle.setAttribute('data-xfc-toggle', '');
-            toggle.type = 'button';
-            toggle.disabled = !hasDetails;
-            toggle.setAttribute('aria-expanded', String(open));
+            setAttr(toggle, 'data-xfc-toggle', '');
+            if (toggle.type !== 'button') toggle.type = 'button';
+            if (toggle.disabled !== !hasDetails) toggle.disabled = !hasDetails;
+            setAttr(toggle, 'aria-expanded', String(open));
             const summary = part(toggle, 'data-xfc-summary');
             setText(summary, (displayedBio || '').replace(/\s+/g, ' '));
-            summary.hidden = open || !displayedBio || !showBio;
+            const hideSummary = open || !displayedBio || !showBio;
+            if (summary.hidden !== hideSummary) summary.hidden = hideSummary;
             const closeLabel = part(toggle, 'data-xfc-close-label');
             setText(closeLabel, tr('收起'));
-            closeLabel.hidden = !open;
+            if (closeLabel.hidden !== !open) closeLabel.hidden = !open;
             const chevron = part(toggle, 'data-xfc-chevron');
             syncIcon(chevron, 'chevron', 13);
-            chevron.setAttribute('aria-hidden', 'true');
-            chevron.hidden = !hasDetails;
+            setAttr(chevron, 'aria-hidden', 'true');
+            if (chevron.hidden !== !hasDetails) chevron.hidden = !hasDetails;
           } else {
             inlineRow.querySelector('[data-xfc-summary-toggle]')?.remove();
             const expandToggle = part(inlineRow, 'data-xfc-expand-toggle', 'button');
-            expandToggle.setAttribute('data-xfc-toggle', '');
-            expandToggle.type = 'button';
-            expandToggle.hidden = !hasDetails;
-            expandToggle.disabled = !hasDetails;
-            expandToggle.setAttribute('aria-expanded', String(open));
-            expandToggle.setAttribute('aria-label', open ? tr('收起作者档案') : tr('展开作者档案'));
+            setAttr(expandToggle, 'data-xfc-toggle', '');
+            if (expandToggle.type !== 'button') expandToggle.type = 'button';
+            if (expandToggle.hidden !== !hasDetails) expandToggle.hidden = !hasDetails;
+            if (expandToggle.disabled !== !hasDetails) expandToggle.disabled = !hasDetails;
+            setAttr(expandToggle, 'aria-expanded', String(open));
+            setAttr(expandToggle, 'aria-label', open ? tr('收起作者档案') : tr('展开作者档案'));
             const closeLabel = part(expandToggle, 'data-xfc-close-label');
             setText(closeLabel, tr('收起'));
-            closeLabel.hidden = !open;
+            if (closeLabel.hidden !== !open) closeLabel.hidden = !open;
             const chevron = part(expandToggle, 'data-xfc-chevron');
             syncIcon(chevron, 'chevron', 13);
-            chevron.setAttribute('aria-hidden', 'true');
+            setAttr(chevron, 'aria-hidden', 'true');
             if (inlineFollow && inlineFollow.parentElement === inlineRow && inlineFollow.nextElementSibling !== expandToggle) {
               inlineRow.insertBefore(inlineFollow, expandToggle);
             }
 
             const bioRow = part(details, 'data-xfc-bio-row', 'div');
             const hasBioRowContent = Boolean(displayedBio || record.website);
-            bioRow.hidden = open || !hasBioRowContent || !showBio;
+            const hideBioRow = open || !hasBioRowContent || !showBio;
+            if (bioRow.hidden !== hideBioRow) bioRow.hidden = hideBioRow;
             const summaryToggle = part(bioRow, 'data-xfc-summary-toggle', 'button');
-            summaryToggle.setAttribute('data-xfc-toggle', '');
-            summaryToggle.type = 'button';
-            summaryToggle.disabled = !hasDetails;
-            summaryToggle.hidden = !displayedBio;
-            summaryToggle.setAttribute('aria-expanded', String(open));
+            setAttr(summaryToggle, 'data-xfc-toggle', '');
+            if (summaryToggle.type !== 'button') summaryToggle.type = 'button';
+            if (summaryToggle.disabled !== !hasDetails) summaryToggle.disabled = !hasDetails;
+            if (summaryToggle.hidden !== !displayedBio) summaryToggle.hidden = !displayedBio;
+            setAttr(summaryToggle, 'aria-expanded', String(open));
             const summary = part(summaryToggle, 'data-xfc-summary');
             setText(summary, (displayedBio || '').replace(/\s+/g, ' '));
-            summary.hidden = open || !displayedBio;
+            const hideSummary = open || !displayedBio;
+            if (summary.hidden !== hideSummary) summary.hidden = hideSummary;
             syncLink(bioRow, 'data-xfc-website', record.website ? record.website.label : '', record.website?.url, record.website?.url);
           }
 
           const body = part(details, 'data-xfc-expanded', 'div');
-          body.hidden = !open;
+          if (body.hidden !== !open) body.hidden = !open;
           setOptionalPart(body, 'data-xfc-inline-bio', displayedBio ? displayedBio.replace(/\r\n?/g, '\n') : '', 'div');
           let control = body.querySelector('[data-xfc-translation]');
           const action = translated ? 'toggle' : ['activate', 'failed'].includes(translation?.state) ? 'enable' : null;
           if (!action) control?.remove();
           else {
             control = control || part(body, 'data-xfc-translation', 'button');
-            control.type = 'button';
-            control.dataset.xfcAction = action;
+            if (control.type !== 'button') control.type = 'button';
+            setData(control, 'xfcAction', action);
             setText(control, action === 'toggle' ? (details.dataset.xfcShowOriginal === 'true' ? tr('查看中文') : tr('查看原文'))
               : translation.state === 'failed' ? tr('重试中文翻译') : tr('启用中文翻译'));
-            control.title = action === 'enable' ? (translation.error || tr('本地翻译首次使用可能需要下载语言包；可在插件设置中选择翻译方式')) : '';
+            const controlTitle = action === 'enable' ? (translation.error || tr('本地翻译首次使用可能需要下载语言包；可在插件设置中选择翻译方式')) : '';
+            if (control.title !== controlTitle) control.title = controlTitle;
           }
-          if (translated) details.setAttribute('data-xfc-translated', '');
-          else details.removeAttribute('data-xfc-translated');
+          if (translated) setAttr(details, 'data-xfc-translated', '');
+          else if (details.hasAttribute('data-xfc-translated')) details.removeAttribute('data-xfc-translated');
           if (['queued', 'translating'].includes(translation?.state)) setText(part(body, 'data-xfc-translation-status'), tr('正在翻译…'));
           else if (translation?.state === 'failed' && translation.error) setText(part(body, 'data-xfc-translation-status'), translation.error);
           else body.querySelector('[data-xfc-translation-status]')?.remove();
@@ -1080,8 +1181,8 @@
           if (body.previousElementSibling !== (isQuote ? inlineRow : details.querySelector('[data-xfc-bio-row]'))) {
             details.append(body);
           }
-          const hostFlex = host !== profile.root && getComputedStyle(host).display.includes('flex') && !getComputedStyle(host).flexDirection.startsWith('column');
-          host.setAttribute('data-xfc-inline-host', host === profile.root || hostFlex ? 'header' : 'wrapper');
+          const hostFlex = host !== profile.root && Boolean(hostFlexMap.get(host));
+          setAttr(host, 'data-xfc-inline-host', host === profile.root || hostFlex ? 'header' : 'wrapper');
           liveHosts.add(host);
           liveProfiles.add(details);
         } else {
@@ -1097,9 +1198,9 @@
               if (profile.mode === 'after') profile.anchor.insertAdjacentElement('afterend', badge);
               else profile.anchor.append(badge);
             }
-            badge.dataset.xfcHandle = profile.handle;
-            badge.dataset.xfcTheme = theme;
-            badge.dataset.xfcState = known ? 'ready' : 'pending';
+            setData(badge, 'xfcHandle', profile.handle);
+            setData(badge, 'xfcTheme', theme);
+            setData(badge, 'xfcState', known ? 'ready' : 'pending');
             setText(badge, known ? tr('粉丝 {n}', { n: formatCount(record.count) }) : tr('粉丝 —'));
             liveBadges.add(badge);
           }
@@ -1113,14 +1214,14 @@
               listMeta.setAttribute('data-xfc-list-meta', '');
               (badge || profile.anchor).insertAdjacentElement('afterend', listMeta);
             }
-            listMeta.dataset.xfcTheme = theme;
+            setData(listMeta, 'xfcTheme', theme);
             setText(listMeta, listMetaParts.join(' · '));
             liveListMeta.add(listMeta);
           } else if (listMeta) {
             listMeta.remove();
           }
           if (badge || listMetaParts.length) {
-            row.setAttribute('data-xfc-name-row', '');
+            setAttr(row, 'data-xfc-name-row', '');
             liveRows.add(row);
           }
         }
@@ -1129,7 +1230,23 @@
     document.querySelectorAll(`[${BADGE}]`).forEach(node => { if (!liveBadges.has(node)) node.remove(); });
     document.querySelectorAll('[data-xfc-relationship]').forEach(node => node.remove());
     document.querySelectorAll('[data-xfc-list-meta]').forEach(node => { if (!liveListMeta.has(node)) node.remove(); });
-    document.querySelectorAll('[data-xfc-inline-profile]').forEach(node => { if (!liveProfiles.has(node)) node.remove(); });
+    document.querySelectorAll('[data-xfc-inline-profile]').forEach(node => {
+      if (!liveProfiles.has(node)) {
+        profileObserver?.unobserve(node);
+        observedProfiles.delete(node);
+        nearProfiles.delete(node);
+        node.remove();
+      }
+    });
+    if (profileObserver) {
+      for (const node of observedProfiles) {
+        if (!node.isConnected || !liveProfiles.has(node)) {
+          profileObserver.unobserve(node);
+          observedProfiles.delete(node);
+          nearProfiles.delete(node);
+        }
+      }
+    }
     document.querySelectorAll('[data-xfc-inline-host]').forEach(node => { if (!liveHosts.has(node)) node.removeAttribute('data-xfc-inline-host'); });
     document.querySelectorAll('[data-xfc-name-row]').forEach(node => { if (!liveRows.has(node)) node.removeAttribute('data-xfc-name-row'); });
     document.querySelectorAll('[data-xfc-follow]').forEach(node => { if (!liveFollows.has(node)) node.remove(); });
@@ -1142,9 +1259,9 @@
     )) {
       clearUnfollowConfirm(false);
     }
-    renderNotInterested(theme, now, inferred.primary, scope);
-    renderBlock(theme, now, inferred.primary, scope);
-    renderSpecialFollow(theme, now, inferred.primary, scope);
+    renderNotInterested(theme, now, inferred.primary, activeArticles, ownHandle, caretRowMap);
+    renderBlock(theme, now, inferred.primary, activeArticles, ownHandle, caretRowMap);
+    renderSpecialFollow(theme, now, inferred.primary, activeArticles, ownHandle, caretRowMap);
     if (expandedProfile && !liveProfiles.has(expandedProfile)) expandedProfile = null;
     if (previewAnchor) {
       if (previewAnchor.isConnected) showPreview(previewAnchor);
@@ -1173,17 +1290,18 @@
     }) || null;
   }
 
-  function placeCaretActionButton(button, caret, primaryHeader, isRightmost = false) {
+  function placeCaretActionButton(button, caret, primaryHeader, isRightmost = false, caretRowMap = null) {
     const parent = caret.parentElement;
     if (!parent) return;
     const grand = parent.parentElement;
     const parentContainsHeader = parent.contains(primaryHeader);
+    const isRow = node => caretRowMap?.has(node) ? caretRowMap.get(node) : getComputedStyle(node).flexDirection.startsWith('row');
     const resolveAnchor = (container, fallback) => {
       if (isRightmost) return fallback;
       const starSibling = [...container.children].find(child => child.hasAttribute('data-xfc-special-follow'));
       return starSibling || fallback;
     };
-    if (!parentContainsHeader && getComputedStyle(parent).flexDirection.startsWith('row')) {
+    if (!parentContainsHeader && isRow(parent)) {
       delete button.dataset.xfcPushRight;
       const anchor = resolveAnchor(parent, caret);
       if (button.parentElement !== parent || button.nextElementSibling !== anchor) {
@@ -1191,8 +1309,7 @@
       }
       return;
     }
-    if (!parentContainsHeader && grand && !grand.contains(primaryHeader)
-      && getComputedStyle(grand).flexDirection.startsWith('row')) {
+    if (!parentContainsHeader && grand && !grand.contains(primaryHeader) && isRow(grand)) {
       delete button.dataset.xfcPushRight;
       const anchor = resolveAnchor(grand, parent);
       if (button.parentElement !== grand || button.nextElementSibling !== anchor) {
@@ -1204,20 +1321,19 @@
     const hasPrecedingAction = isRightmost && [...parent.children].some(child =>
       child !== button && (child.hasAttribute('data-xfc-not-interested') || child.hasAttribute('data-xfc-block'))
     );
-    if (parentContainsHeader && !hasPrecedingAction) button.dataset.xfcPushRight = 'true';
+    if (parentContainsHeader && !hasPrecedingAction) setData(button, 'xfcPushRight', 'true');
     else delete button.dataset.xfcPushRight;
     if (button.parentElement !== parent || button.nextElementSibling !== anchor) {
       parent.insertBefore(button, anchor);
     }
   }
 
-  function renderNotInterested(theme, now, primary, scope) {
+  function renderNotInterested(theme, now, primary, activeArticles, ownHandle, caretRowMap) {
     for (const [id, at] of promotedTweets) if (now - at >= TTL) promotedTweets.delete(id);
     const enabled = document.documentElement?.getAttribute('data-xfc-show-not-interested') !== 'false';
     const liveButtons = new Set();
     if (enabled && window.xpandmaxNotInterested?.isForYouTimeline?.()) {
-      const ownHandle = viewer();
-      for (const article of scope || document.querySelectorAll('article')) {
+      for (const article of activeArticles) {
         try {
           const post = primary.get(article);
           if (post?.quote || (post?.row && !ownHandle)) continue;
@@ -1258,7 +1374,7 @@
           if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
           if (button.title !== title) button.title = title;
           syncIcon(button, 'close', 16);
-          placeCaretActionButton(button, caret, primaryHeader);
+          placeCaretActionButton(button, caret, primaryHeader, false, caretRowMap);
           liveButtons.add(button);
         } catch { /* A recycled or malformed row must not stop the next one. */ }
       }
@@ -1268,13 +1384,12 @@
     });
   }
 
-  function renderBlock(theme, now, primary, scope) {
+  function renderBlock(theme, now, primary, activeArticles, ownHandle, caretRowMap) {
     for (const [id, at] of promotedTweets) if (now - at >= TTL) promotedTweets.delete(id);
     const enabled = document.documentElement?.getAttribute('data-xfc-show-author-profile') !== 'false';
     const liveBlocks = new Set();
     if (enabled) {
-      const ownHandle = viewer();
-      for (const article of scope || document.querySelectorAll('article')) {
+      for (const article of activeArticles) {
         try {
           if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
           const post = primary.get(article);
@@ -1315,7 +1430,7 @@
           if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
           if (button.title !== title) button.title = title;
           syncIcon(button, 'block', 16);
-          placeCaretActionButton(button, caret, primaryHeader);
+          placeCaretActionButton(button, caret, primaryHeader, false, caretRowMap);
           liveBlocks.add(button);
         } catch { /* A recycled or malformed row must not stop the next one. */ }
       }
@@ -1337,7 +1452,7 @@
     return RESERVED_PROFILE_PATHS.has(candidate) ? '' : candidate;
   }
 
-  function renderSpecialFollow(theme, now, primary, scope) {
+  function renderSpecialFollow(theme, now, primary, activeArticles, ownHandle, caretRowMap) {
     const specialFollow = window.xpandmaxSpecialFollow;
     if (!specialFollow) return;
     specialFollow.syncHomeTabOrder?.();
@@ -1347,7 +1462,6 @@
     const liveButtons = new Set();
     const liveArticles = new Set();
     if (enabled) {
-      const ownHandle = viewer();
       const bound = specialFollow.getBoundList?.();
       const viewingList = Boolean(specialFollow.isViewingBoundListTimeline?.());
 
@@ -1377,7 +1491,7 @@
         syncIcon(button, starred ? 'starFilled' : 'star', context === 'profile' ? 18 : 16);
       };
 
-      for (const article of scope || document.querySelectorAll('article')) {
+      for (const article of activeArticles) {
         try {
           if (article.getAttribute('data-testid') === 'twitterArticleReadView') continue;
           const post = primary.get(article);
@@ -1420,7 +1534,7 @@
             button.setAttribute('data-xfc-special-follow', '');
           }
           configureStarButton(button, profile.handle, 'tweet');
-          placeCaretActionButton(button, caret, primaryHeader, true);
+          placeCaretActionButton(button, caret, primaryHeader, true, caretRowMap);
           liveButtons.add(button);
         } catch { /* A recycled or malformed row must not stop the next one. */ }
       }
@@ -1644,28 +1758,29 @@
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); expandedProfile = null; schedule(); }
   });
-  window.addEventListener('scroll', () => { hidePreview(); schedule(true); }, true);
+  window.addEventListener('scroll', () => {
+    hidePreview();
+    if (!profileObserver || document.getElementsByTagName('article').length > 48) schedule(true);
+  }, { capture: true, passive: true });
   window.addEventListener('resize', hidePreview);
 
   // 监听路由、列表追加、虚拟列表复用和名字变化。自身标签变化不会重复写入。
   // 预览自身的文本和位置更新不触发下一次渲染，避免悬停时循环刷新。
+  // 主题（class/style/data-theme）与扩展开关只在 html/body 根节点监听，避免信息流虚拟滚动的大量 style 变更涌入。
   const relevant = mutations => mutations.some(mutation => {
-    if (mutation.type === 'attributes' && ['data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow'].includes(mutation.attributeName)) {
-      return mutation.target === document.documentElement;
-    }
     if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
       return mutation.target.getAttribute?.('role') === 'tab';
-    }
-    if (mutation.attributeName === 'data-theme') return mutation.target === document.documentElement;
-    if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
-      return mutation.target === document.body || mutation.target === document.documentElement;
     }
     return !mutation.target.parentElement?.closest('[data-xfc-preview]')
       && !mutation.target.closest?.('[data-xfc-preview]')
       && !mutation.target.closest?.('[data-xfc-special-modal-backdrop]')
       && !mutation.target.closest?.('[data-xfc-special-toast]');
   });
-  const observer = new MutationObserver(mutations => {
+  let observedRootEl = null;
+  let observedBodyEl = null;
+  const rootObserver = new MutationObserver(mutations => {
+    clearFallbackCache();
+    globalThis.xpandmaxClearFrameCache?.();
     if (mutations.some(m => m.attributeName === 'data-theme' && m.target === document.documentElement)) {
       // A theme switch should not wait for the mutation throttle. Floating
       // controls can outlive the render that opened them.
@@ -1674,13 +1789,37 @@
         if (node.dataset.xfcTheme !== theme) node.dataset.xfcTheme = theme;
       }
       schedule();
-    } else if (relevant(mutations)) schedule(true);
+      return;
+    }
+    schedule(true);
+  });
+  const syncRootObserver = () => {
+    if (document.documentElement && document.documentElement !== observedRootEl) {
+      observedRootEl = document.documentElement;
+      rootObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow']
+      });
+    }
+    if (document.body && document.body !== observedBodyEl) {
+      observedBodyEl = document.body;
+      rootObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+    }
+  };
+  syncRootObserver();
+  const observer = new MutationObserver(mutations => {
+    syncRootObserver();
+    if (relevant(mutations)) {
+      clearFallbackCache();
+      globalThis.xpandmaxClearFrameCache?.();
+      schedule(true);
+    }
   });
   observer.observe(document, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-theme', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
+    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'aria-selected']
   });
-  paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
+  paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords()) || rootObserver.takeRecords().length > 0) || null;
   window.addEventListener('popstate', schedule);
   window.addEventListener('pageshow', schedule);
   setInterval(schedule, 30000);

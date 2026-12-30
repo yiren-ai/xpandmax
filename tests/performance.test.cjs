@@ -10,6 +10,11 @@ const filterRules = fs.readFileSync('extension/filter-rules.js', 'utf8');
 const filter = fs.readFileSync('extension/filter.js', 'utf8');
 const article = fs.readFileSync('extension/article.js', 'utf8');
 
+// 集成测试只验证调度路径。固定 performance.now，避免慢 CI 机器上
+// 渲染耗时 >= 8ms 触发 pace.js 慢渲染冷却，让 rAF 改走 setTimeout。
+// 冷却本身由前两项手动时钟测试覆盖。
+const freezeClock = w => Object.defineProperty(w, 'performance', { configurable: true, value: { now: () => 0 } });
+
 test('pace.js 在慢速响应式渲染（>=8ms）后进入短冷却，显式调用仍立即渲染', () => {
   const dom = new JSDOM('<main></main>', { url: 'https://x.com/home', runScripts: 'outside-only' });
   const w = dom.window;
@@ -144,6 +149,7 @@ test('filter.js 关闭过滤后，重新插入之前被虚拟列表移出的已�
   const flush = ts => { const q = frames; frames = []; q.forEach(cb => cb(ts)); };
 
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(filterRules);
     w.eval(filter);
@@ -228,6 +234,7 @@ test('IntersectionObserver 可用时，scroll 不触发全页重渲且渲染期�
   };
 
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(content);
     w.dispatchEvent(new w.MessageEvent('message', {
@@ -316,6 +323,7 @@ test('content.js 与 velocity.js 同帧复用 article 扫描和 fallbackAuthors�
   };
 
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(content);
     w.eval(velocity);
@@ -379,6 +387,7 @@ test('虚拟滚动修改推文容器 style/class 不再触发 content.js 观察�
   w.postMessage = () => {};
 
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(content);
     const flush = ts => { const q = frames; frames = []; q.forEach(cb => cb(ts)); };
@@ -427,6 +436,7 @@ test('filter.js 未启用且无过滤节点、article.js 无长文视图时，DO
   w.postMessage = () => {};
 
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(filterRules);
     w.eval(filter);
@@ -475,6 +485,7 @@ test('超过 48 条帖子启用窗口裁剪时，即使存在 IntersectionObserv
   w.requestAnimationFrame = cb => { frames.push(cb); return ++seq; };
   w.postMessage = () => {};
   try {
+    freezeClock(w);
     w.eval(pace);
     w.eval(content);
     const q = frames; frames = []; q.forEach(cb => cb(100));

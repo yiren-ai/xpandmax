@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const i18nScript = fs.readFileSync('extension/i18n.js', 'utf8');
 const rulesScript = fs.readFileSync('extension/filter-rules.js', 'utf8');
+const popupScript = fs.readFileSync('extension/popup.js', 'utf8');
 const CJK = /[\u4e00-\u9fff]/;
 
 function load(file, language, stored = {}, extra = [], uiLang = null) {
@@ -60,6 +61,49 @@ test('弹窗默认中文，英文浏览器也一样，带 slogan、使命介绍�
     assert.equal($('filter-keyword-count').textContent, `${w.xpandmaxFilterRules.DEFAULT_KEYWORDS.length} 个词`);
     assert.equal($('special-follow-meta').textContent, '1 人');
     assert.equal($('special-follow-note').textContent, '公开列表，加人会通知对方；未置顶，首页不显示');
+  } finally { dom.window.close(); }
+});
+
+test('中英文弹窗读取安装版本，设置页隐藏，返回首页只显示一次', () => {
+  for (const [lang, version] of [['zh', '2.3.4'], ['en', '12.34.56.78']]) {
+    const { dom, w, $ } = load('popup.html', 'zh-CN', {}, [], lang);
+    try {
+      const style = w.document.createElement('style');
+      style.textContent = fs.readFileSync('extension/popup.css', 'utf8');
+      w.document.head.append(style);
+      w.chrome.runtime.getManifest = () => ({ version });
+      w.eval(popupScript);
+      assert.equal($('title').nextElementSibling, $('version'));
+      assert.equal($('version').textContent, `v${version}`);
+      $('velocity-threshold-toggle').click();
+      assert.equal(w.getComputedStyle($('version')).display, 'none');
+      $('back').click();
+      assert.notEqual(w.getComputedStyle($('version')).display, 'none');
+      assert.equal($('title').parentElement.textContent.replace(/\s/g, ''), `XPandv${version}`);
+    } finally { dom.window.close(); }
+  }
+});
+
+test('无法读取版本时留空，已有的总开关仍可用，纯网页预览也不报错', () => {
+  for (const runtime of [undefined, {}, { getManifest() { throw new Error('invalidated'); } }]) {
+    const { dom, w, $, writes } = load('popup.html', 'zh-CN');
+    try {
+      w.chrome.runtime = runtime;
+      w.eval(popupScript);
+      assert.equal($('version').textContent, '');
+      $('extension-enabled').click();
+      assert.equal(writes[0].extensionEnabled, false);
+    } finally { dom.window.close(); }
+  }
+  const { dom, w, $ } = load('popup.html', 'zh-CN');
+  try {
+    delete w.chrome;
+    w.eval(popupScript);
+    assert.equal($('version').textContent, '');
+    $('velocity-threshold-toggle').click();
+    assert.equal($('home').hidden, true);
+    $('back').click();
+    assert.equal($('title').textContent, 'XPand');
   } finally { dom.window.close(); }
 });
 

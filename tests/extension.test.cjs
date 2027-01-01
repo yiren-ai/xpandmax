@@ -927,3 +927,65 @@ test('registration year can appear alone on a modern account row', async t=>{
   assert.equal(main.querySelector('[data-xfc-badge]'),null);
   assert.equal(main.querySelector('a[tabindex] + [data-xfc-list-meta]')?.textContent,'2012年');
 });
+
+test('纯滚动不重绘 48 条以内的资料，跨过 48 条仍跟随视口，回收后恢复', async () => {
+  const rows = Array.from({ length: 49 }, (_, i) => `<article>${author('User' + i)}</article>`);
+  const { dom, w, main } = setup(rows.slice(0, 48).join(''), true);
+  try {
+    w.eval(fs.readFileSync('extension/pace.js', 'utf8'));
+    w.eval(content);
+    let reads = 0, writes = 0;
+    w.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.hasAttribute('data-xfc-inline-profile')) reads++;
+      return { top: 0, bottom: 100 };
+    };
+    send(w, rows.map((_, i) => ({ handle: 'User' + i, count: i, bio: '中文介绍' })));
+    await tick(); await tick();
+    const cards = () => main.querySelectorAll('[data-xfc-inline-profile]');
+    assert.equal(cards().length, 48);
+    const observer = new w.MutationObserver(records => { writes += records.length; });
+    observer.observe(main, { subtree: true, attributes: true, attributeFilter: ['data-xfc-handle'] });
+    const scroll = async () => { main.dispatchEvent(new w.Event('scroll')); await tick(); await tick(); };
+    await scroll();
+    assert.equal(writes, 0, '无变化时重复改写资料');
+    assert.equal(reads, 0, '无需翻译时仍测量简介');
+    main.insertAdjacentHTML('beforeend', rows[48]);
+    let last = false;
+    [...main.children].forEach((article, i) => {
+      article.getBoundingClientRect = () => i === (last ? 48 : 0)
+        ? { top: 0, bottom: 100 } : { top: 5000, bottom: 5100 };
+    });
+    await tick(); await tick();
+    assert.deepEqual([...cards()].map(n => n.dataset.xfcHandle), ['user0']);
+    last = true;
+    await scroll();
+    assert.deepEqual([...cards()].map(n => n.dataset.xfcHandle), ['user48']);
+    main.lastElementChild.remove();
+    await tick(); await tick();
+    assert.equal(cards().length, 48);
+    writes = 0;
+    await scroll();
+    assert.equal(writes, 0);
+  } finally { dom.window.close(); }
+});
+
+test('屏外外文简介滚入预取范围才翻译，复用节点不发送旧简介', async () => {
+  const { dom, w, main } = setup(`<article>${author('Alice')}</article>`);
+  const sent = [];
+  let top = 3000;
+  w.HTMLElement.prototype.getBoundingClientRect = () => ({ top, bottom: top + 20 });
+  w.LanguageDetector = { create: async () => ({ detect: async () => [{ detectedLanguage: 'en' }] }) };
+  w.Translator = { create: async () => ({ translate: async text => { sent.push(text); return '新简介'; } }) };
+  try {
+    send(w, [{ handle: 'Alice', bio: 'Old bio' }, { handle: 'Bob', bio: 'Current bio' }]);
+    await tick(); await tick();
+    main.querySelector('article').innerHTML = author('Bob');
+    await tick(); await tick();
+    assert.deepEqual(sent, []);
+    top = w.innerHeight + 299;
+    w.dispatchEvent(new w.Event('scroll'));
+    await tick(); await tick();
+    assert.deepEqual(sent, ['Current bio']);
+    assert.equal(main.querySelector('[data-xfc-inline-bio]').textContent, '新简介');
+  } finally { dom.window.close(); }
+});

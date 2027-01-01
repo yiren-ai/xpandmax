@@ -808,6 +808,15 @@
     dossier.hidden = dossier.children.length === 0;
   }
 
+  // Small timelines already have all their cards. Only an untranslated bio
+  // crossing the preload boundary can change them on a scroll alone.
+  let windowed = false;
+  const deferredBios = [];
+  const nearViewport = node => {
+    const rect = node.getBoundingClientRect();
+    return rect.bottom >= 0 && rect.top < innerHeight + 300;
+  };
+
   function render() {
     scheduled = false;
     const enabled = document.documentElement?.getAttribute('data-xfc-show-author-profile') !== 'false';
@@ -816,6 +825,8 @@
     const now = Date.now();
     const targets = [];
     const scope = globalThis.xpandmaxWindow?.();
+    windowed = Boolean(scope);
+    deferredBios.length = 0;
     const inferred = fallbackAuthors(scope);
     const working = globalThis.xpandmaxWorkingSet;
     working?.users.clear();
@@ -883,9 +894,12 @@
           const open = expandedProfile === details;
           details.dataset.xfcOpen = String(open);
           // 关闭信息流简介时，只有展开档案才请求翻译，避免为看不到的简介消耗翻译额度。
-          const rect = details.getBoundingClientRect();
-          const nearViewport = rect.bottom >= 0 && rect.top < innerHeight + 300;
-          const translation = bio && window.xpandmaxTranslations?.[nearViewport && (showBio || open) ? 'request' : 'inspect'](bio);
+          const translations = window.xpandmaxTranslations;
+          let translation = bio && translations?.inspect(bio);
+          if (!translation && bio && (showBio || open) && translations?.accepts(bio)) {
+            if (nearViewport(details)) translation = translations.request(bio);
+            else if (!windowed) deferredBios.push(details);
+          }
           const translated = translation?.state === 'ready';
           const displayedBio = translated && details.dataset.xfcShowOriginal !== 'true' ? translation.text : bio;
 
@@ -1644,7 +1658,18 @@
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') { clearUnfollowConfirm(false); hidePreview(); expandedProfile = null; schedule(); }
   });
-  window.addEventListener('scroll', () => { hidePreview(); schedule(true); }, true);
+  let checkingBios = false;
+  window.addEventListener('scroll', () => {
+    hidePreview();
+    if (windowed) return schedule(true);
+    if (!deferredBios.length || checkingBios) return;
+    checkingBios = true;
+    requestAnimationFrame(() => {
+      checkingBios = false;
+      // Re-resolve the author during render, since X recycles these nodes.
+      if (deferredBios.some(node => node.isConnected && nearViewport(node))) schedule(true);
+    });
+  }, { capture: true, passive: true });
   window.addEventListener('resize', hidePreview);
 
   // 监听路由、列表追加、虚拟列表复用和名字变化。自身标签变化不会重复写入。

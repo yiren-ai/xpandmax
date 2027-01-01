@@ -61,6 +61,11 @@ body.in-detail .brand-mark { display: none; }
   flex-direction: column;
   min-width: 0;
 }
+.brand-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
 h1 {
   margin: 0;
   font-size: 14px;
@@ -68,6 +73,14 @@ h1 {
   line-height: 17px;
   letter-spacing: -.01em;
 }
+#version {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+#version:empty,
+body.in-detail #version { display: none; }
 .tagline {
   margin: 1px 0 0;
   overflow: hidden;

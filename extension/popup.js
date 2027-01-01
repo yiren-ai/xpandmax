@@ -35,6 +35,11 @@
   let specialState = null;
   let openEntry = null;
 
+  try {
+    const version = globalThis.chrome?.runtime?.getManifest?.()?.version;
+    if (version) $('version').textContent = `v${version}`;
+  } catch { /* The extension context may have been invalidated. */ }
+
   function say(text) {
     status.textContent = text;
     status.title = text;
@@ -182,6 +187,12 @@
   }
   backBtn.addEventListener('click', closePage);
 
+  // Keep the popup navigable in a plain HTML preview without extension storage.
+  if (!globalThis.chrome?.storage?.local) {
+    $('velocity-thresholds').querySelector('button[type="submit"]').disabled = true;
+    return;
+  }
+
   function renderKeywordCount(stored) {
     const words = Array.isArray(stored) ? stored : filterRules?.DEFAULT_KEYWORDS;
     if (!Array.isArray(words)) { keywordCount.textContent = t('关键词'); return; }
@@ -259,7 +270,7 @@
       accounts: { ...specialState.accounts, [resolved.viewer]: nextAccount }
     };
     chrome.storage.local.set({ specialFollowState: nextState }, () => {
-      if (chrome.runtime.lastError) { say(failMessage); renderSpecialPanel(specialState); return; }
+      if (chrome.runtime?.lastError) { say(failMessage); renderSpecialPanel(specialState); return; }
       say('');
       renderSpecialPanel(nextState);
     });
@@ -298,14 +309,14 @@
       say(t('橙色的数要比蓝色大')); return;
     }
     chrome.storage.local.set({ velocityRisingThreshold: low, velocityViralThreshold: high }, () => {
-      if (chrome.runtime.lastError) { say(t('没保存成功，请重试')); return; }
+      if (chrome.runtime?.lastError) { say(t('没保存成功，请重试')); return; }
       say('');
       closePage();
     });
   });
 
   chrome.storage.local.get({ velocityRisingThreshold: 1000, velocityViralThreshold: 10000, contentFilterKeywords: null, specialFollowState: null }, saved => {
-    if (chrome.runtime.lastError) return;
+    if (chrome.runtime?.lastError) return;
     const low = Number(saved.velocityRisingThreshold ?? 1000), high = Number(saved.velocityViralThreshold ?? 10000);
     rising.value = low;
     viral.value = high;
@@ -320,7 +331,7 @@
 
   const defaults = Object.fromEntries(controls.map(({ key, defaultValue }) => [key, defaultValue]));
   chrome.storage.local.get(defaults, settings => {
-    if (chrome.runtime.lastError) { say(t('读取设置失败，请重新打开插件')); return; }
+    if (chrome.runtime?.lastError) { say(t('读取设置失败，请重新打开插件')); return; }
     for (const { key, id } of controls) {
       const toggle = $(id);
       let saved = typeof settings[key] === 'boolean' ? settings[key] : defaults[key];
@@ -333,7 +344,7 @@
         toggle.disabled = true;
         if (toggle === power) syncPower();
         chrome.storage.local.set({ [key]: next }, () => {
-          if (chrome.runtime.lastError) {
+          if (chrome.runtime?.lastError) {
             toggle.checked = saved;
             say(t('没保存成功，请重试'));
           } else {

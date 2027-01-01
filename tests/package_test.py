@@ -20,7 +20,7 @@ class PackageTests(unittest.TestCase):
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(set(archive.namelist()), {
                 "extension/manifest.json", "extension/_locales/en/messages.json", "extension/_locales/zh_CN/messages.json",
-                "extension/bridge.js", "extension/content.js",
+                "extension/bridge.js", "extension/content.js", "extension/aliases.js", "extension/alias-frame.html", "extension/alias-frame.js",
                 "extension/velocity.js", "extension/content.css", "extension/translation.js", "README.md", "LICENSE", "PRIVACY.md", "docs/preview.svg",
                 "extension/translation-background.js", "extension/translation-options.html", "extension/translation-options.js", "extension/translation-options.css",
                 "extension/settings.js", "extension/follow.js", "extension/popup.html", "extension/popup.js", "extension/popup.css",
@@ -47,7 +47,7 @@ class PackageTests(unittest.TestCase):
         output = packaging.build(store=True)
         with zipfile.ZipFile(output) as archive:
             names = set(archive.namelist())
-            self.assertEqual(names, {"manifest.json", "bridge.js", "content.js", "velocity.js", "content.css", "translation.js", "translation-background.js", "translation-options.html", "translation-options.js", "translation-options.css", "settings.js", "follow.js", "not-interested.js", "article.js", "popup.html", "popup.js", "popup.css",
+            self.assertEqual(names, {"manifest.json", "bridge.js", "content.js", "aliases.js", "alias-frame.html", "alias-frame.js", "velocity.js", "content.css", "translation.js", "translation-background.js", "translation-options.html", "translation-options.js", "translation-options.css", "settings.js", "follow.js", "not-interested.js", "article.js", "popup.html", "popup.js", "popup.css",
                                     "special-follow.js", "share.js", "filter-rules.js", "filter.js", "filter-options.html", "filter-options.js", "i18n.js", "page-i18n.js", "pace.js",
                                     "icons/icon16.png", "icons/icon32.png", "icons/icon48.png", "icons/icon128.png",
                                     "_locales/en/messages.json", "_locales/zh_CN/messages.json",

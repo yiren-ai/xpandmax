@@ -2,6 +2,9 @@
   'use strict';
   const plural = (count, one, many) => (Number(count) === 1 ? one : many);
   const EN = {
+    '私人备注：请在 X 导航中确认当前登录账号。': 'Private alias: show the X navigation and confirm the signed-in account.',
+    '私人备注：请在本标签页打开自己的 X 主页，再返回这条帖子。': 'Private alias: open your own X profile in this tab, then return to this post.',
+    '私人备注：等待作者的账号 ID，请打开该作者主页后再试。': 'Private alias: waiting for the author ID. Open the author’s profile and try again.',
     '互关': 'Mutual',
     '关注了你': 'Follows you',
     ' 粉丝': vars => plural(vars.n, ' follower', ' followers'),

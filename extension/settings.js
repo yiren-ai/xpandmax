@@ -45,6 +45,43 @@
   globalThis.xpandmaxOwnHandle = () => globalThis.xpandmaxViewerHandle()
     || (narrow && !ambiguous ? tabViewer || globalThis.xpandmaxSpecialFollow?.lastViewer?.() || '' : '');
 
+  // Private aliases require current account evidence. A profile route or
+  // remembered account alone cannot identify the viewer.
+  globalThis.xpandmaxAliasViewer = resolveId => {
+    const names = new Set();
+    const ids = new Set();
+    const profileLinks = document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"], nav a[aria-label="个人资料"], nav a[aria-label="個人資料"]');
+    for (const link of profileLinks) {
+      if (link.origin !== location.origin) return null;
+      const name = link.pathname.match(/^\/(\w{1,15})\/?$/)?.[1];
+      const id = link.pathname.match(/^\/i\/user\/([1-9]\d{0,24})\/?$/)?.[1];
+      if (name && !reserved.has(name.toLowerCase())) names.add(name.toLowerCase());
+      else if (id) ids.add(id);
+      else return null;
+    }
+    for (const button of document.querySelectorAll('[data-testid="SideNav_AccountSwitcher_Button"]')) {
+      if (button.closest('article, [role="dialog"], [role="menu"]')) continue;
+      for (const node of button.querySelectorAll('span, img[alt]')) {
+        const handle = (node.getAttribute('alt') || node.textContent).trim().match(/^@(\w{1,15})$/)?.[1];
+        if (handle) names.add(handle.toLowerCase());
+      }
+    }
+    if (!names.size && !ids.size) {
+      const nav = visibleViewer();
+      // Require an identifiable profile link or current narrow-layout avatar.
+      const navProfile = nav && [...document.querySelectorAll('nav a[href]')].some(a =>
+        a.origin === location.origin && a.pathname.toLowerCase() === '/' + nav
+        && /^(?:profile|个人资料|個人資料)$/i.test(a.textContent.trim()));
+      if (nav && (navProfile || (narrow && !ambiguous))) names.add(nav);
+    }
+    if (names.size > 1 || ids.size > 1) return null;
+    const [handle] = names;
+    const [direct] = ids;
+    const observed = handle && resolveId(handle);
+    if (direct && handle && observed !== direct) return null;
+    return handle || direct ? { handle, id: direct || observed } : null;
+  };
+
   // Zero-interaction posts have no group role. Stay within the current
   // post and require a direct like slot even for a deeply wrapped share.
   globalThis.xpandmaxActionBar = button => {

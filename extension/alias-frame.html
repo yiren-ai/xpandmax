@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<style>
+  * { box-sizing: border-box }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent !important;
+    overflow: hidden;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #0f1419;
+  }
+  html[data-theme="dim"], html[data-theme="dark"] { color: #e7e9ea }
+  body[data-mode="label"], body[data-mode="sticky-label"] {
+    display: flex;
+    align-items: center;
+    height: 100vh;
+  }
+  #name {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    height: 18px;
+    padding: 0 7px;
+    border-radius: 9999px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    color: #0b5f8a;
+    background: rgba(29, 155, 240, .10);
+    border: 1px solid rgba(29, 155, 240, .28);
+  }
+  body[data-mode="sticky-label"] #name {
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+  html[data-theme="dim"] #name {
+    color: #cbeeff;
+    background: rgba(110, 198, 255, .16);
+    border-color: rgba(125, 205, 255, .34);
+  }
+  html[data-theme="dark"] #name {
+    color: #d4f1ff;
+    background: rgba(110, 198, 255, .18);
+    border-color: rgba(125, 205, 255, .36);
+  }
+  #name[hidden] { display: none }
+  button, input {
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.3;
+    border-radius: 9999px;
+    color: #0f1419;
+    background: transparent;
+    border: 1px solid #cfd9de;
+    padding: 3px 10px;
+    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  }
+  html[data-theme="dim"] button, html[data-theme="dark"] button,
+  html[data-theme="dim"] input, html[data-theme="dark"] input {
+    color: #e7e9ea;
+    border-color: #536471;
+  }
+  button { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap }
+  button:disabled { opacity: .55; cursor: default }
+  button:not(:disabled):hover { background: rgba(15, 20, 25, .06) }
+  html[data-theme="dim"] button:not(:disabled):hover,
+  html[data-theme="dark"] button:not(:disabled):hover {
+    background: rgba(255, 255, 255, .10);
+  }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid #1d9bf0;
+    outline-offset: 1px;
+  }
+  body[data-mode="profile-editor"] #edit {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    border-color: rgb(207, 217, 222);
+    color: #0f1419;
+    background: transparent;
+  }
+  html[data-theme="dim"] body[data-mode="profile-editor"] #edit,
+  html[data-theme="dark"] body[data-mode="profile-editor"] #edit {
+    border-color: rgb(83, 100, 113);
+    color: #e7e9ea;
+    background: transparent;
+  }
+  html[data-theme="dim"] body[data-mode="profile-editor"] #edit:not(:disabled):hover,
+  html[data-theme="dark"] body[data-mode="profile-editor"] #edit:not(:disabled):hover {
+    border-color: rgba(125, 205, 255, .55);
+    color: #d4f1ff;
+    background: rgba(110, 198, 255, .14);
+  }
+  body[data-mode="profile-editor"] #edit:not(:disabled):hover {
+    border-color: rgba(29, 155, 240, .45);
+    color: #0b5f8a;
+    background: rgba(29, 155, 240, .08);
+  }
+  #edit[hidden], form[hidden], #status:empty { display: none }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  input {
+    border-radius: 8px;
+    padding: 4px 8px;
+    flex: 1 1 140px;
+    min-width: 90px;
+    max-width: 240px;
+    background: #ffffff;
+  }
+  html[data-theme="dim"] input { background: #192734 }
+  html[data-theme="dark"] input { background: #16181c }
+  #save {
+    background: #0f1419;
+    border-color: #0f1419;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  #save:not(:disabled):hover { background: #272c30 }
+  html[data-theme="dim"] #save, html[data-theme="dark"] #save {
+    background: #eff3f4;
+    border-color: #eff3f4;
+    color: #0f1419;
+  }
+  html[data-theme="dim"] #save:not(:disabled):hover,
+  html[data-theme="dark"] #save:not(:disabled):hover {
+    background: #d7dbdc;
+  }
+  #status {
+    display: block;
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: #536471;
+  }
+  html[data-theme="dim"] #status, html[data-theme="dark"] #status { color: #9fb0bd }
+  .icon { width: 12px; height: 12px; flex: 0 0 auto; display: inline-block }
+</style>
+<span id="name" hidden></span>
+<button id="edit" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg><span id="edit-label"></span></button>
+<form hidden><input maxlength="64" autocomplete="off" spellcheck="false" dir="auto"><button id="save"></button><button type="button" id="cancel"></button></form>
+<span id="status" role="status"></span>
+<script src="alias-frame.js"></script>

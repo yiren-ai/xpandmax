@@ -78,7 +78,7 @@
   const TTL = 30 * 60 * 1000;
   const FOLLOW_FIELDS = new Set(['following', 'followRequestSent', 'followBlocked']);
   const FIELDS = [
-    'count', 'followingCount', 'createdAt',
+    'userId', 'count', 'followingCount', 'createdAt',
     'bio', 'location', 'website', 'followedBy',
     'affiliate', 'category', 'pinnedTweetId', 'parodyLabel',
     ...FOLLOW_FIELDS
@@ -124,19 +124,53 @@
     return children;
   }
 
+  function publicUserId(raw) {
+    if (typeof raw === 'number') return Number.isSafeInteger(raw) && raw > 0 ? String(raw) : '';
+    if (typeof raw !== 'string') return '';
+    if (/^[1-9]\d{0,24}$/.test(raw)) return raw;
+    if (raw.length <= 44 && raw.startsWith('VXNlcj')) {
+      try { return atob(raw).match(/^User:([1-9]\d{0,24})$/)?.[1] || ''; } catch {}
+    }
+    return '';
+  }
+
   // 只提取展示所需的账号字段，不保存原始响应、Cookie 或授权头。
   function extractUsers(root) {
     const output = new Map();
+    const enclosingIds = new WeakMap();
     const stack = [root];
     let visited = 0;
     while (stack.length && visited++ < 50000) {
       const node = stack.pop();
       if (!node || typeof node !== 'object') continue;
+      // An operation result can wrap the user fields one level below its ID.
+      // Only transfer IDs along a user-result edge, never from a post or list.
+      for (const field of ['user_results', 'user_result', 'user_result_by_screen_name', 'user_result_by_rest_id']) {
+        const result = node[field]?.result;
+        const user = result && resultUser(result);
+        if (!user || typeof user !== 'object') continue;
+        const ids = [];
+        if (user !== result) ids.push(result.rest_id, result.id_str, result.id);
+        if (ids.length) enclosingIds.set(user, [...(enclosingIds.get(user) || []), ...ids]);
+      }
+      if (node.__typename === 'Tweet' && node.legacy?.user_id_str) {
+        const author = resultUser(node.core?.user_results?.result);
+        if (author && typeof author === 'object') {
+          enclosingIds.set(author, [...(enclosingIds.get(author) || []), node.legacy.user_id_str]);
+        }
+      }
       const handle = node.core?.screen_name ?? node.legacy?.screen_name ?? node.screen_name;
       const count = node.relationship_counts?.followers ?? node.legacy?.followers_count ?? node.followers_count;
       if (typeof handle === 'string' && /^[a-zA-Z0-9_]{1,15}$/.test(handle)) {
         const key = handle.toLowerCase();
         const record = { handle: key };
+        const ids = new Set([node.rest_id, node.id_str, node.legacy?.id_str, node.id,
+          ...(enclosingIds.get(node) || [])].map(publicUserId).filter(Boolean));
+        if (ids.size) {
+          const previous = output.get(key)?.userId;
+          if (previous !== undefined) ids.add(previous);
+          record.userId = ids.size === 1 ? [...ids][0] : '';
+        }
         const following = node.relationship_perspectives?.following ?? node.legacy?.following ?? node.following;
         const followedBy = node.relationship_perspectives?.followed_by ?? node.legacy?.followed_by ?? node.followed_by;
         const requested = node.follow_request_sent ?? node.legacy?.follow_request_sent;
@@ -818,8 +852,18 @@
     function inspect(node) {
       if (node.localName !== 'script' || node.hasAttribute('src')) return;
       const source = node.textContent;
-      if (!source || source.length > 2000000
-        || (!source.includes('.next(') && !source.includes('messagesBeforeDehydration'))) return;
+      if (!source || source.length > 2000000) return;
+      if (node.type === 'application/json' && !source.includes('.next(') && !source.includes('messagesBeforeDehydration')) {
+        if (source.includes('entities') && source.includes('screen_name')) {
+          const parsed = parseJsonSafe(source);
+          const records = extractEntityUsers(parsed?.entities?.users?.entities);
+          if (records.length) {
+            try { consume({ data: records }, null, Date.now(), null, 0); } catch { /* Ignore malformed data. */ }
+          }
+        }
+        return;
+      }
+      if (!source.includes('.next(') && !source.includes('messagesBeforeDehydration')) return;
       readPackets(source, json => {
         if (seen.has(json)) return;
         const packet = parseJsonSafe(json);
@@ -855,6 +899,33 @@
     }, { once: true });
   }
   observeInitialPosts();
+
+  // Classic pages can bootstrap the signed-in user's public profile before
+  // the first observed request. Read only the public users table, once.
+  let readInitialUsers = false;
+  function extractEntityUsers(entities) {
+    if (!entities || typeof entities !== 'object') return [];
+    const records = [];
+    for (const key of Object.keys(entities).slice(0, MAX_USERS)) {
+      const user = entities[key];
+      const screen_name = user?.screen_name;
+      const id = publicUserId(key);
+      if (!id || typeof screen_name !== 'string' || !/^[a-zA-Z0-9_]{1,15}$/.test(screen_name)) continue;
+      if ([user.id, user.id_str].map(publicUserId).some(other => other && other !== id)) continue;
+      records.push({ screen_name, id_str: id });
+    }
+    return records;
+  }
+  function replayInitialUsers() {
+    if (readInitialUsers) return;
+    const records = extractEntityUsers(window.__INITIAL_STATE__?.entities?.users?.entities);
+    if (!records.length) return;
+    readInitialUsers = true;
+    consume({ data: records }, null, Date.now(), null, 0);
+  }
+  document.addEventListener('DOMContentLoaded', replayInitialUsers, { once: true });
+  window.addEventListener('load', replayInitialUsers, { once: true });
+  replayInitialUsers();
 
   // 克隆响应，不消耗 X 自己需要读取的正文；额外处理失败不能影响原请求。
   const originalFetch = window.fetch;
@@ -920,6 +991,7 @@
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin
         || event.data?.channel !== CHANNEL || event.data.type !== 'ready') return;
+    replayInitialUsers();
     const now = Date.now();
     const records = [];
     for (const [handle, cached] of users) {

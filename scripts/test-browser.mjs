@@ -1,5 +1,6 @@
 // Dedicated test Chromium. Never opens or reuses a personal browser profile.
 import { checkDirectLoads } from '../tests/browser/direct-load.mjs';
+import { checkAliases } from '../tests/browser/aliases.mjs';
 import { checkAccuracy } from '../tests/browser/accuracy.mjs';
 import { checkPopupHealth } from '../tests/browser/health.mjs';
 import { checkPostPanels } from '../tests/browser/post-panels.mjs';
@@ -125,6 +126,7 @@ try {
       if (requestURL.protocol === 'chrome-extension:') return route.continue();
       unexpected.push(requestURL.origin + requestURL.pathname); return route.abort();
     });
+    await checkAliases(context, check);
     await checkAccuracy(context, check);
     await checkPopupHealth(context, check, id, output);
     await checkPostPanels(context, check);

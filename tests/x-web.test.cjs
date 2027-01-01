@@ -331,3 +331,36 @@ for (const modern of [false,true]) test('nested quote stubs preserve complete me
     deliver([full,invalid]); assert.equal(last('tweets').valid,false);
   }
 });
+
+test('private aliases resolve user identity from typed, wrapped and tweet-author fields only', async t => {
+  const {w, messages} = setup(t);
+  const person = screen_name => ({core: {screen_name}, profile_bio:{description:'fixture'}});
+  const json = {data:[
+    {user_result_by_screen_name:{result:{id:'VXNlcjo3MDI=', user:person('wrapped')}}},
+    {__typename:'Tweet', rest_id:'991', legacy:{user_id_str:'90071992547409933'},
+      core:{user_results:{result:person('author')}}},
+    {id:'TGlzdDozMjE=', ...person('wrongtype')},
+    {rest_id:'7', user:{...person('unrelated')}},
+    {id:90071992547409920, ...person('unsafe')},
+    {user_results:{result:{rest_id:'8', user:{rest_id:'9', ...person('ambiguous')}}}}
+  ]};
+  await w.fetch(api+'/graphql/key/Detail', {json});
+  await wait();
+  const records = Object.fromEntries(messages.flatMap(m => m.users || []).map(u => [u.handle,u]));
+  assert.equal(records.wrapped.userId, '702');
+  assert.equal(records.author.userId, '90071992547409933');
+  for (const name of ['wrongtype','unrelated','unsafe','ambiguous']) assert.ok(!records[name].userId);
+});
+
+test('bridge replays late __INITIAL_STATE__ users on ready and parses application/json entity scripts', async t => {
+  const {w, messages} = setup(t);
+  w.__INITIAL_STATE__ = { entities: { users: { entities: {
+    '701': { id_str: '701', screen_name: 'viewer_late' },
+    '702': { id_str: '999', screen_name: 'conflict_user' }
+  } } } };
+  w.postMessage({ channel: 'x-follower-count-v1', type: 'ready' }, 'https://x.com');
+  await wait();
+  const records = Object.fromEntries(messages.flatMap(m => m.users || []).map(u => [u.handle, u]));
+  assert.equal(records.viewer_late.userId, '701');
+  assert.equal(records.conflict_user, undefined);
+});

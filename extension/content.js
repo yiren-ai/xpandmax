@@ -10,7 +10,7 @@
   const AUTHOR = '[data-testid="User-Name"], [data-testid="UserName"]';
   const BADGE = 'data-xfc-badge';
   const FIELDS = [
-    'count', 'followingCount', 'createdAt',
+    'userId', 'count', 'followingCount', 'createdAt',
     'bio', 'location', 'website', 'followedBy',
     'affiliate', 'category', 'pinnedTweetId', 'parodyLabel',
     'following', 'followRequestSent', 'followBlocked'
@@ -57,6 +57,17 @@
     const color = getComputedStyle(document.body || document.documentElement).backgroundColor.match(/[\d.]+/g);
     return color && Number(color[0]) + Number(color[1]) + Number(color[2]) < 384
       && (color.length < 4 || Number(color[3]) > 0) ? 'dark' : 'light';
+  }
+
+  function aliasTheme() {
+    const rootTheme = document.documentElement?.dataset?.theme;
+    if (rootTheme === 'dim') return 'dim';
+    if (rootTheme === 'dark') return 'dark';
+    const color = getComputedStyle(document.body || document.documentElement).backgroundColor.match(/[\d.]+/g);
+    if (!color || (color.length >= 4 && Number(color[3]) === 0)) return 'light';
+    const sum = Number(color[0]) + Number(color[1]) + Number(color[2]);
+    if (sum >= 384) return 'light';
+    return sum >= 40 ? 'dim' : 'dark';
   }
 
   function formatCount(value) {
@@ -239,14 +250,15 @@
   }
 
   function quoteHandle(header) {
-    const accountColumn = header.children[1];
-    if (!accountColumn) return null;
     const handles = new Set();
-    for (const node of accountColumn.querySelectorAll('span, div')) {
-      // 整页翻译可能给文本套多层 font。仍核对原账号栏的完整文本，避免截取局部提及。
-      if (node.children.length && (node.firstElementChild.localName !== 'font' || node.querySelector(':not(font)'))) continue;
-      const match = node.textContent.trim().match(/^@([a-zA-Z0-9_]{1,15})$/);
-      if (match) handles.add(match[1].toLowerCase());
+    for (const accountColumn of [...header.children].slice(1)) {
+      if (accountColumn.hasAttribute('data-xfc-alias') || accountColumn.hasAttribute('data-xfc-inline-profile')) continue;
+      for (const node of accountColumn.querySelectorAll('span, div')) {
+        // 整页翻译可能给文本套多层 font。仍核对原账号栏的完整文本，避免截取局部提及。
+        if (node.children.length && (node.firstElementChild.localName !== 'font' || node.querySelector(':not(font)'))) continue;
+        const match = node.textContent.trim().match(/^@([a-zA-Z0-9_]{1,15})$/);
+        if (match) handles.add(match[1].toLowerCase());
+      }
     }
     if (handles.size !== 1) return null;
     return [...handles][0];
@@ -381,7 +393,8 @@
         || !Number.isFinite(Date.parse(time.dateTime))) continue;
       for (let node = time.parentElement; node && node !== quote; node = node.parentElement) {
         if (node.querySelector('[data-testid="tweetText"]')) break;
-        if (!node.children[1]?.contains(time) || !node.firstElementChild.textContent.trim()) continue;
+        const handleCol = [...node.children].slice(1).find(child => !child.hasAttribute('data-xfc-alias'));
+        if (!handleCol?.contains(time) || !node.firstElementChild.textContent.trim()) continue;
         const handle = quoteHandle(node);
         if (handle) { extra.set(node, handle); break; }
       }
@@ -817,6 +830,240 @@
     return rect.bottom >= 0 && rect.top < innerHeight + 300;
   };
 
+  function nodeContainsHandle(node, handle) {
+    if (!node || !handle) return false;
+    const target = '@' + handle.toLowerCase();
+    if (node.textContent.trim().toLowerCase() === target) return true;
+    return [...node.querySelectorAll('span, div, a')].some(el => {
+      if (el.closest('[data-xfc-alias], [data-xfc-inline-profile]')) return false;
+      return !el.children.length && el.textContent.trim().toLowerCase() === target;
+    });
+  }
+
+  function findHandleElement(root, handle) {
+    if (!root || !handle) return null;
+    const target = '@' + handle.toLowerCase();
+    const skip = '[data-xfc-alias], [data-xfc-inline-profile]';
+    const matches = [];
+    const visit = node => {
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skip)) return;
+      const text = node.textContent.trim().toLowerCase();
+      if (text !== target && !text.includes(target)) return;
+      let childMatched = false;
+      for (const child of node.children) {
+        if (child.matches(skip)) continue;
+        const childText = child.textContent.trim().toLowerCase();
+        if (childText === target || childText.includes(target)) {
+          visit(child);
+          childMatched = true;
+        }
+      }
+      if (!childMatched && text === target) matches.push(node);
+    };
+    visit(root);
+    return matches.length ? matches[matches.length - 1] : null;
+  }
+
+  function nodeHasPrecedingContent(target) {
+    for (let cur = target.previousSibling; cur; cur = cur.previousSibling) {
+      if (cur.nodeType === Node.TEXT_NODE) {
+        if (cur.textContent.trim()) return true;
+        continue;
+      }
+      if (cur.nodeType !== Node.ELEMENT_NODE) continue;
+      if (cur.matches('[data-xfc-alias], [data-xfc-inline-profile]')) continue;
+      if (cur.textContent.trim()) return true;
+      if (cur.matches('svg, img') || cur.querySelector('svg, img')) return true;
+    }
+    return false;
+  }
+
+  function resolveAliasLabelMount(header, handle) {
+    if (!header) return null;
+    const handleEl = findHandleElement(header, handle);
+    if (header.tagName === 'A' && header.parentElement && !handleEl) {
+      return { parent: header.parentElement, after: header, markRow: true };
+    }
+    if (handleEl && handleEl !== header) {
+      // Walk up from the exact @handle node and stop at the first ancestor
+      // that has display name / badge content before the handle column.
+      let node = handleEl;
+      while (node && node !== header) {
+        const parent = node.parentElement;
+        if (!parent) break;
+        if (nodeHasPrecedingContent(node)) {
+          return { parent, after: null, before: node, markRow: true };
+        }
+        node = parent;
+      }
+    }
+    // No @handle column with preceding name/badge: append at the end, never before the name.
+    return { parent: header, after: null, before: null, markRow: true };
+  }
+
+  function findProfileHero(handle) {
+    const excluded = 'article, aside, nav, [role="dialog"], [role="alertdialog"], [data-testid="UserCell"], [role="link"]';
+    const hasHandle = container => [...container.querySelectorAll('span, div')].some(node => {
+      if (node.closest('[data-xfc-profile-alias], [data-xfc-alias]')) return false;
+      if (node.children.length) return false;
+      return node.textContent.trim().toLowerCase() === '@' + handle;
+    });
+    const classic = [...document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="UserName"]')]
+      .filter(node => !node.closest(excluded) && hasHandle(node));
+    if (classic.length === 1) {
+      const root = classic[0];
+      const nameRow = root.firstElementChild;
+      return { root, nameRow, anchor: root, kind: 'classic' };
+    }
+    const headings = [...document.querySelectorAll('main h1')].filter(h1 => !h1.closest(excluded));
+    for (const h1 of headings) {
+      const section = h1.closest('section') || h1.parentElement?.parentElement;
+      if (!section || section.closest(excluded)) continue;
+      if (!hasHandle(section)) continue;
+      const hasFollowers = [...section.querySelectorAll('a[href$="/followers"], a[href$="/verified_followers"]')]
+        .some(a => a.origin === location.origin && a.pathname.split('/')[1]?.toLowerCase() === handle);
+      const hasActions = Boolean(section.querySelector('[data-testid="userActions"], button[data-slot="xds-menu-trigger"][aria-haspopup="menu"]'));
+      if (hasFollowers || hasActions || section.querySelector('h1')) {
+        return { root: h1.parentElement, nameRow: h1, anchor: h1.parentElement, kind: 'web' };
+      }
+    }
+    return null;
+  }
+
+  function cleanTextWithoutBadges(node) {
+    if (!node) return '';
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll('[data-xfc-alias], [data-xfc-badge], [data-xfc-list-meta], [data-xfc-profile-alias], svg, [aria-hidden="true"]').forEach(el => el.remove());
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function findProfileStickyHeading(heroNameText) {
+    const scope = document.querySelector('[data-testid="primaryColumn"], main') || document;
+    const backs = [...scope.querySelectorAll('[data-testid="app-bar-back"], button[aria-label="Back"], button[aria-label="返回"], button[aria-label="戻る"], a[aria-label="Back"], a[aria-label="返回"]')]
+      .filter(el => !el.closest('article, [data-testid="UserName"], [role="dialog"], [role="alertdialog"]'));
+    const normalizedHero = (heroNameText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    for (const back of backs) {
+      let bar = back.parentElement;
+      while (bar && bar !== scope && bar !== document.body) {
+        if (bar.querySelector('article, [data-testid="UserName"], h1')) break;
+        const headings = [...bar.querySelectorAll('h2[role="heading"], h2, [role="heading"]')]
+          .filter(el => !el.closest('article, [data-testid="UserName"], button, a'));
+        let match = headings.find(h => {
+          const text = cleanTextWithoutBadges(h).toLowerCase();
+          return text && (!normalizedHero || text === normalizedHero || text.startsWith(normalizedHero));
+        }) || null;
+        if (!match && normalizedHero) {
+          const candidates = [...bar.querySelectorAll('div, span')]
+            .filter(el => !el.closest('button, a, [data-xfc-alias]') && cleanTextWithoutBadges(el).toLowerCase() === normalizedHero);
+          if (candidates.length) {
+            // Pick the innermost element with exact name text, then climb past verified badge siblings.
+            match = candidates[candidates.length - 1];
+            while (match.parentElement && match.parentElement !== bar) {
+              const parent = match.parentElement;
+              if (parent.contains(back) || parent.querySelector('button, a')) break;
+              const parentText = cleanTextWithoutBadges(parent).toLowerCase();
+              if (parentText !== normalizedHero) break;
+              match = parent;
+            }
+          }
+        }
+        if (match) return match;
+        bar = bar.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function renderProfileAlias(enabled, currentAliasTheme, aliases, aliasViewer, resolveViewerId, currentId, liveAliasHosts, liveAliasRows, liveProfileBars, liveProfileNameRows) {
+    if (!enabled || !aliases) return;
+    const profileHandle = currentProfilePageHandle();
+    if (!profileHandle) return;
+    const visibleViewer = aliasViewer?.handle;
+    const viewerId = aliasViewer?.id;
+    const record = profileData(profileHandle);
+    const aliasAvailable = profileHandle !== visibleViewer && !(viewerId && viewerId === record.userId);
+    if (!aliasAvailable) return;
+    const hero = findProfileHero(profileHandle);
+    if (!hero) return;
+    const aliasKey = aliases.key(viewerId, record.userId);
+    const currentKey = () => {
+      if (!hero.root.isConnected || currentProfilePageHandle() !== profileHandle
+          || document.documentElement.getAttribute('data-xfc-show-author-profile') === 'false') return null;
+      return aliases.key(globalThis.xpandmaxAliasViewer?.(resolveViewerId)?.id, currentId(profileHandle));
+    };
+
+    const nameContainer = hero.nameRow;
+    const rawNameSource = hero.kind === 'classic'
+      ? ([...nameContainer?.children || []].find(c => !c.hasAttribute('data-xfc-alias') && !c.hasAttribute('data-xfc-badge') && !c.hasAttribute('data-xfc-list-meta') && !c.hasAttribute('data-xfc-profile-alias')) || nameContainer)
+      : nameContainer;
+    const heroNameText = cleanTextWithoutBadges(rawNameSource);
+
+    // Always place [data-xfc-profile-alias] AFTER display name AND verified/official badges.
+    const barParent = hero.kind === 'classic' ? (nameContainer || hero.root) : hero.root;
+    let bar = [...barParent.children].find(child => child.hasAttribute('data-xfc-profile-alias')) || null;
+    const handleSibling = hero.kind === 'web'
+      ? [...barParent.children].find(child => !child.hasAttribute('data-xfc-profile-alias')
+          && child !== nameContainer && !child.contains(nameContainer) && nodeContainsHandle(child, profileHandle))
+      : null;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.setAttribute('data-xfc-profile-alias', '');
+    }
+    if (handleSibling) {
+      if (bar.parentElement !== barParent || bar.nextElementSibling !== handleSibling) {
+        barParent.insertBefore(bar, handleSibling);
+      }
+    } else {
+      if (bar.parentElement !== barParent || bar.nextElementSibling !== null) {
+        barParent.append(bar);
+      }
+      if (!handleSibling) {
+        barParent.setAttribute('data-xfc-profile-alias-row', '');
+        liveProfileNameRows.add(barParent);
+      }
+    }
+    bar.dataset.xfcTheme = themeForAlias(currentAliasTheme);
+    bar.dataset.xfcHandle = profileHandle;
+    liveProfileBars.add(bar);
+
+    if (aliasKey && aliases.has(aliasKey)) {
+      const labelSlot = part(bar, 'data-xfc-profile-alias-label-slot', 'span');
+      aliases.mount(labelSlot, 'label', aliasKey, profileHandle, currentKey, liveAliasHosts,
+        { theme: currentAliasTheme });
+    } else {
+      bar.querySelector('[data-xfc-profile-alias-label-slot]')?.remove();
+    }
+
+    if (aliasKey && aliases.has(aliasKey)) {
+      const sticky = findProfileStickyHeading(heroNameText);
+      if (sticky) {
+        sticky.setAttribute('data-xfc-alias-row', '');
+        liveAliasRows.add(sticky);
+        aliases.mount(sticky, 'sticky-label', aliasKey, profileHandle, currentKey, liveAliasHosts,
+          { theme: currentAliasTheme });
+      }
+    }
+
+    let aliasHint = '';
+    if (!aliasKey) {
+      if (!aliasViewer) aliasHint = tr('私人备注：请在 X 导航中确认当前登录账号。');
+      else if (!viewerId) aliasHint = tr('私人备注：请在本标签页打开自己的 X 主页，再返回这条帖子。');
+      else aliasHint = tr('私人备注：等待作者的账号 ID，请打开该作者主页后再试。');
+    }
+    setOptionalPart(bar, 'data-xfc-alias-hint', aliasHint, 'div');
+    if (aliasKey) {
+      const editorSlot = part(bar, 'data-xfc-profile-alias-editor-slot', 'span');
+      aliases.mount(editorSlot, 'profile-editor', aliasKey, profileHandle, currentKey, liveAliasHosts,
+        { theme: currentAliasTheme });
+    } else {
+      bar.querySelector('[data-xfc-profile-alias-editor-slot]')?.remove();
+    }
+  }
+
+  function themeForAlias(t) {
+    return t === 'light' ? 'light' : 'dark';
+  }
+
   function render() {
     scheduled = false;
     const enabled = document.documentElement?.getAttribute('data-xfc-show-author-profile') !== 'false';
@@ -854,6 +1101,29 @@
     const liveFollows = new Set();
     const liveFollowSlots = new Set();
     const ownHandle = viewer();
+    const aliases = globalThis.xpandmaxAliases;
+    const currentAliasTheme = aliasTheme();
+    const currentId = handle => profileData(handle).userId;
+    const resolveViewerId = handle => {
+      const live = currentId(handle);
+      if (live === '') return '';
+      if (live) return live;
+      return aliases?.cachedViewerId?.(handle) || '';
+    };
+    const aliasViewer = aliases && globalThis.xpandmaxAliasViewer?.(resolveViewerId);
+    const visibleViewer = aliasViewer?.handle;
+    if (visibleViewer) working?.users.add(visibleViewer);
+    const viewerId = aliasViewer?.id;
+    if (aliases && visibleViewer && viewerId) {
+      const liveViewerId = currentId(visibleViewer);
+      if (liveViewerId === viewerId || liveViewerId === undefined) {
+        aliases.rememberViewer?.(visibleViewer, viewerId);
+      }
+    }
+    const liveAliasHosts = new Set();
+    const liveAliasRows = new Set();
+    const liveProfileBars = new Set();
+    const liveProfileNameRows = new Set();
     for (const profile of targets) {
       try {
         working?.users.add(profile.handle);
@@ -862,6 +1132,8 @@
         const bio = record.bio?.trim();
         const location = record.location?.trim();
         const joined = formatJoined(record.createdAt, now);
+        const aliasKey = aliases?.key(viewerId, record.userId);
+        const aliasAvailable = aliases && profile.handle !== visibleViewer && !(viewerId && viewerId === record.userId);
         const hasAnyData = Boolean(
           known || bio || location || record.followingCount !== undefined || joined
           || record.website || record.followedBy || record.affiliate || record.category
@@ -869,7 +1141,7 @@
         );
         const inline = profile.mode === 'append' && !!profile.root.closest('article');
         if (inline) {
-          if (!hasAnyData) continue;
+          if (!hasAnyData && !(aliasAvailable && record.userId)) continue;
           const article = profile.root.closest('article');
           const post = inferred.primary.get(article);
           const isQuote = post?.quote || Boolean(profile.root.closest('[role="link"]') && article?.contains(profile.root.closest('[role="link"]')));
@@ -886,7 +1158,7 @@
           details.dataset.xfcLayout = isQuote ? 'quote' : 'card';
 
           const hasDetails = Boolean(
-            bio || location || record.website || joined
+            aliasAvailable || bio || location || record.website || joined
             || record.followingCount !== undefined || record.affiliate || record.category
             || record.pinnedTweetId || record.parodyLabel
           );
@@ -1091,6 +1363,34 @@
           else if (translation?.state === 'failed' && translation.error) setText(part(body, 'data-xfc-translation-status'), translation.error);
           else body.querySelector('[data-xfc-translation-status]')?.remove();
           renderDossier(body, profile, record, location, now);
+          let aliasHint = '';
+          if (open && aliasAvailable && !aliasKey) {
+            if (!aliasViewer) aliasHint = tr('私人备注：请在 X 导航中确认当前登录账号。');
+            else if (!viewerId) aliasHint = tr('私人备注：请在本标签页打开自己的 X 主页，再返回这条帖子。');
+            else aliasHint = tr('私人备注：等待作者的账号 ID，请打开该作者主页后再试。');
+          }
+          setOptionalPart(body, 'data-xfc-alias-hint', aliasHint, 'div');
+          if (aliasKey) {
+            const currentKey = () => {
+              if (!profile.root.isConnected || !details.isConnected || details.dataset.xfcHandle !== profile.handle
+                  || document.documentElement.getAttribute('data-xfc-show-author-profile') === 'false') return null;
+              const actual = profile.root.matches(AUTHOR) ? authorHeader(profile.root)?.handle
+                : fallbackAuthors(new Set([article])).extra.get(profile.root);
+              if (actual !== profile.handle) return null;
+              return aliases.key(globalThis.xpandmaxAliasViewer?.(resolveViewerId)?.id, currentId(actual));
+            };
+            const labelMount = resolveAliasLabelMount(profile.root, profile.handle);
+            if (labelMount && aliases.has?.(aliasKey)) {
+              if (labelMount.markRow) {
+                labelMount.parent.setAttribute('data-xfc-alias-row', '');
+                liveAliasRows.add(labelMount.parent);
+              }
+              aliases.mount(labelMount.parent, 'label', aliasKey, profile.handle, currentKey, liveAliasHosts,
+                { theme: currentAliasTheme, after: labelMount.after, before: labelMount.before });
+            }
+            if (open) aliases.mount(body, 'editor', aliasKey, profile.handle, currentKey, liveAliasHosts,
+              { theme: currentAliasTheme });
+          }
           if (body.previousElementSibling !== (isQuote ? inlineRow : details.querySelector('[data-xfc-bio-row]'))) {
             details.append(body);
           }
@@ -1140,6 +1440,11 @@
         }
       } catch { /* A recycled or malformed row must not stop the next one. */ }
     }
+    renderProfileAlias(enabled, currentAliasTheme, aliases, aliasViewer, resolveViewerId, currentId, liveAliasHosts, liveAliasRows, liveProfileBars, liveProfileNameRows);
+    aliases?.prune(liveAliasHosts);
+    document.querySelectorAll('[data-xfc-alias-row]').forEach(node => { if (!liveAliasRows.has(node)) node.removeAttribute('data-xfc-alias-row'); });
+    document.querySelectorAll('[data-xfc-profile-alias-row]').forEach(node => { if (!liveProfileNameRows.has(node)) node.removeAttribute('data-xfc-profile-alias-row'); });
+    document.querySelectorAll('[data-xfc-profile-alias]').forEach(node => { if (!liveProfileBars.has(node)) node.remove(); });
     document.querySelectorAll(`[${BADGE}]`).forEach(node => { if (!liveBadges.has(node)) node.remove(); });
     document.querySelectorAll('[data-xfc-relationship]').forEach(node => node.remove());
     document.querySelectorAll('[data-xfc-list-meta]').forEach(node => { if (!liveListMeta.has(node)) node.remove(); });
@@ -1508,6 +1813,7 @@
       for (const field of FIELDS) {
         const value = user[field];
         const valid = ['count', 'followingCount'].includes(field) ? Number.isSafeInteger(value) && value >= 0
+          : field === 'userId' ? value === '' || (typeof value === 'string' && /^[1-9]\d{0,24}$/.test(value))
           : field === 'createdAt' ? Number.isFinite(value) && value >= MIN_CREATED_AT && value <= now + 86400000
           : ['following', 'followedBy', 'followRequestSent', 'followBlocked'].includes(field) ? typeof value === 'boolean'
           : field === 'website' ? validWebsite(value)
@@ -1638,6 +1944,7 @@
       event.stopPropagation();
     }
   }, true);
+  window.addEventListener('xpandmax:aliases', schedule);
   window.addEventListener('xpandmax:translation', schedule);
   window.addEventListener('xpandmax:followstate', schedule);
   window.addEventListener('xpandmax:notinterestedstate', schedule);
@@ -1681,6 +1988,7 @@
     if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
       return mutation.target.getAttribute?.('role') === 'tab';
     }
+    if (mutation.attributeName === 'alt') return mutation.target.matches('main header button img');
     if (mutation.attributeName === 'data-theme') return mutation.target === document.documentElement;
     if (mutation.type === 'attributes' && ['class', 'style'].includes(mutation.attributeName)) {
       return mutation.target === document.body || mutation.target === document.documentElement;
@@ -1703,7 +2011,7 @@
   });
   observer.observe(document, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['href', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-theme', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
+    attributes: true, attributeFilter: ['href', 'alt', 'id', 'data-href', 'data-engagement-action', 'data-testid', 'class', 'style', 'data-theme', 'data-xfc-show-author-profile', 'data-xfc-show-author-bio', 'data-xfc-show-not-interested', 'data-xfc-show-special-follow', 'data-xfc-auto-switch-special-follow', 'aria-selected']
   });
   paced = globalThis.xpandmaxPace?.(render, () => relevant(observer.takeRecords())) || null;
   window.addEventListener('popstate', schedule);

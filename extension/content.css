@@ -30,7 +30,9 @@
 [data-xfc-show-author-profile="false"] [data-xfc-preview],
 [data-xfc-show-author-profile="false"] [data-xfc-follow],
 [data-xfc-show-author-profile="false"] [data-xfc-follow-slot],
-[data-xfc-show-author-profile="false"] [data-xfc-block] {
+[data-xfc-show-author-profile="false"] [data-xfc-block],
+[data-xfc-show-author-profile="false"] [data-xfc-alias],
+[data-xfc-show-author-profile="false"] [data-xfc-profile-alias] {
   display: none !important;
 }
 [data-xfc-show-not-interested="false"] [data-xfc-not-interested] {
@@ -1353,4 +1355,122 @@ article[data-xfc-special-follow-post="true"][data-xfc-special-follow-view="feed"
 [data-xfc-copy-toast][hidden] { display: none !important; }
 article[data-xfc-filtered],
 [data-testid="cellInnerDiv"]:has(article[data-xfc-filtered]) { display: none !important; }
-[data-xfc-enabled="false"] :is([data-xfc-velocity-group], [data-xfc-views], [data-xfc-article-bar], [data-xfc-copy-markdown], [data-xfc-copy-toast], [data-xfc-special-toast]) { display: none !important; }
+[data-xfc-enabled="false"] :is([data-xfc-velocity-group], [data-xfc-views], [data-xfc-article-bar], [data-xfc-copy-markdown], [data-xfc-copy-toast], [data-xfc-special-toast], [data-xfc-alias], [data-xfc-profile-alias]) { display: none !important; }
+
+[data-xfc-alias-row] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  min-width: 0 !important;
+}
+[data-xfc-alias-row]:not([data-xfc-inline-host="header"]) {
+  flex-wrap: nowrap !important;
+}
+[data-xfc-alias-row][data-xfc-inline-host="header"] {
+  flex-wrap: wrap !important;
+}
+[data-xfc-profile-alias-row] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+[data-xfc-alias="label"],
+[data-xfc-alias="sticky-label"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  max-width: min(340px, 100%) !important;
+  height: 20px !important;
+  margin-inline-start: 6px !important;
+  margin-inline-end: 2px !important;
+  vertical-align: middle !important;
+  overflow: hidden !important;
+  background: transparent !important;
+}
+[data-xfc-alias="sticky-label"] {
+  max-width: min(260px, 100%) !important;
+}
+[data-xfc-alias="label"][data-xfc-alias-ready="false"],
+[data-xfc-alias="sticky-label"][data-xfc-alias-ready="false"] {
+  width: 0 !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+[data-xfc-profile-alias-row] > [data-xfc-alias="label"] {
+  margin-inline-start: 0 !important;
+  max-width: min(340px, 100%) !important;
+}
+[data-xfc-profile-alias-label-slot],
+[data-xfc-profile-alias-editor-slot] {
+  display: inline-flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+[data-xfc-profile-alias-label-slot] > [data-xfc-alias="label"] {
+  margin-inline-start: 0 !important;
+}
+[data-xfc-profile-alias-editor-slot]:has(> [data-xfc-alias-expanded="true"]) {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+}
+[data-xfc-alias="editor"] {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 28px !important;
+  margin-top: 5px !important;
+}
+[data-xfc-alias="profile-editor"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  vertical-align: middle !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: 26px !important;
+}
+[data-xfc-alias="profile-editor"][data-xfc-alias-expanded="true"] {
+  display: block !important;
+  width: 100% !important;
+  margin-top: 2px !important;
+}
+[data-xfc-profile-alias] {
+  display: inline-flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin-top: 2px !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  background: transparent !important;
+}
+[data-xfc-profile-alias-row] > [data-xfc-profile-alias] {
+  margin-top: 0 !important;
+}
+[data-xfc-profile-alias]:has([data-xfc-alias-expanded="true"]) {
+  display: flex !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  margin-top: 4px !important;
+}
+[data-xfc-alias-hint] {
+  font: 400 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  color: #536471 !important;
+}
+[data-xfc-inline-profile][data-xfc-theme="dark"] [data-xfc-alias-hint],
+[data-xfc-profile-alias][data-xfc-theme="dark"] [data-xfc-alias-hint] {
+  color: #9fb0bd !important;
+}
+[data-xfc-alias-loading] {
+  font: 400 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  color: #536471 !important;
+}
+@media (prefers-color-scheme: dark) {
+  [data-xfc-alias-loading] { color: #9fb0bd !important; }
+}
